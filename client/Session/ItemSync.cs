@@ -669,8 +669,8 @@ internal sealed class ItemSync
             if (ItemTracking.IsRestorationExcluded(name))
                 continue;
             // Its pickup can't be done under the Parrot Hunt goal, so a restored item would just vanish until left behind
-            if (LocationChecks.TryGetItemPickupLocationName(name, out string pickupLocationName)
-                && ParrotHuntTracker.IsRemovedLocation(_ctx.Ap.KnownSlotData, pickupLocationName))
+            bool hasPickupLocation = LocationChecks.TryGetItemPickupLocationName(name, out string pickupLocationName);
+            if (hasPickupLocation && ParrotHuntTracker.IsRemovedLocation(_ctx.Ap.KnownSlotData, pickupLocationName))
                 continue;
 
             items ??= GameState.FindAllCarryItems(_ctx.Mem, project);
@@ -679,10 +679,15 @@ internal sealed class ItemSync
 
             ItemPersistedState persisted = GameActions.ReadItemPersistedState(_ctx.Mem, item.Address);
 
-            bool eligibleFromInventory = persisted.Stage == ItemStage.Inventory && !persisted.CheckFired;
+            // The server can mark the pickup checked without it firing here, e.g. when another slot collects after
+            // goaling. There's nothing left to pick up for, so it isn't restored.
+            bool checkDone = persisted.CheckFired
+                || (hasPickupLocation && _ctx.Ap.IsLocationChecked(pickupLocationName));
+
+            bool eligibleFromInventory = persisted.Stage == ItemStage.Inventory && !checkDone;
 
             // Only items this app mailed (ToolPlaced) are restored out of the mail.
-            bool eligibleFromMail = persisted.Stage == ItemStage.Mail && !persisted.CheckFired && persisted.ToolPlaced;
+            bool eligibleFromMail = persisted.Stage == ItemStage.Mail && !checkDone && persisted.ToolPlaced;
 
             if (eligibleFromInventory || eligibleFromMail)
             {
