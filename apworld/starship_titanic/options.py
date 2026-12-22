@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from random import Random
 from typing import Dict, List
 
-from Options import Choice, OptionGroup, PerGameCommonOptions, Range, Toggle, Visibility # pyright: ignore[reportMissingImports]
+from Options import Choice, DefaultOnToggle, OptionGroup, PerGameCommonOptions, Range, Toggle, Visibility # pyright: ignore[reportMissingImports]
 
 
 # --------------------------------------------------------------------------
@@ -74,23 +74,23 @@ class EasyMusicRoomPuzzle(Toggle):
     display_name = "Easy Music Room Puzzle"
 
 
-class SkipIntro(Toggle):
+class SkipIntro(DefaultOnToggle):
     """Skips the intro. Starting a new game while connected puts you in the Embarkation Lobby, ready to check in,
     with the PET on and the Photograph in your inventory."""
     display_name = "Skip Intro"
 
 
-class QuickElevator(Toggle):
+class QuickElevator(DefaultOnToggle):
     """Drastically shortens elevator ride animations."""
     display_name = "Quick Elevator"
 
 
-class QuickPellerator(Toggle):
+class QuickPellerator(DefaultOnToggle):
     """Drastically shortens pellerator ride animations."""
     display_name = "Quick Pellerator"
 
 
-class QuickBarbotFreakout(Toggle):
+class QuickBarbotFreakout(DefaultOnToggle):
     """Drastically shortens the animation and control lockout after completing the Titanic Titillator cocktail."""
     display_name = "Quick Barbot Freakout"
 
