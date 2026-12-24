@@ -30,7 +30,7 @@ internal sealed record TrackerState(
     string InLogicValue, bool InLogicAlert,
     string GoModeValue, bool GoModeHighlighted, string[] GoModeRequires,
     string MailLabel, string MailValue, bool MailHighlighted, string[] MailItems,
-    bool SaveSeedMismatch,
+    string? SyncBanner,
     DeckState[] Decks,
     HereState Here,
     GoalState Goal);
@@ -56,7 +56,7 @@ internal sealed class TrackerView : TrackerControl
     public event Action? ApButtonClicked;
     public event Action? ApValueClicked;
     public event Action<string>? ChatSubmitted;
-    public event Action? ForceSeedClicked;
+    public event Action? SyncGameClicked;
 
     /// <summary>The player confirmed these hints. An option's <see cref="HintOption.Copies"/> is how many requests to send for it.</summary>
     public event Action<HintOption[]>? HintRequested;
@@ -72,18 +72,18 @@ internal sealed class TrackerView : TrackerControl
     private string[] _mailItems = Array.Empty<string>();
     private RequirementLine[] _mailLines = Array.Empty<RequirementLine>();
 
-    private readonly Label _saveSeedBanner = new()
+    private readonly Label _syncBanner = new()
     {
-        Text = "Save seed does not match server seed! AP sync paused",
+        Text = "",
         TextAlign = ContentAlignment.BottomCenter,
         Font = new Font(TrackerTheme.BodyFont, FontStyle.Bold),
         BackColor = TrackerTheme.Error,
         ForeColor = TrackerTheme.Background,
         Visible = false,
     };
-    private readonly LinkLabel _forceSeedLink = new()
+    private readonly LinkLabel _syncLink = new()
     {
-        Text = "Use this save with this seed anyway",
+        Text = "Sync game to slot",
         TextAlign = ContentAlignment.TopCenter,
         Font = TrackerTheme.BodyFont,
         BackColor = TrackerTheme.Error,
@@ -190,7 +190,7 @@ internal sealed class TrackerView : TrackerControl
         Controls.Add(_checkPopup);
         Controls.Add(_cluePopup);
         Controls.Add(_hintPopup);
-        Controls.AddRange(new Control[] { _gameTile, _apTile, _hintsTile, _inLogicTile, _goModeTile, _mailTile, _saveSeedBanner, _forceSeedLink, _roomsHeader, _roomsLegend, _titaniaHeader, _parrotHeader, _clueBar, _log, _chatInput, _chatSend, _hereHeader, _here, _recentHeader, _recent });
+        Controls.AddRange(new Control[] { _gameTile, _apTile, _hintsTile, _inLogicTile, _goModeTile, _mailTile, _syncBanner, _syncLink, _roomsHeader, _roomsLegend, _titaniaHeader, _parrotHeader, _clueBar, _log, _chatInput, _chatSend, _hereHeader, _here, _recentHeader, _recent });
         Controls.AddRange(_deckLabels);
         Controls.AddRange(_roomTiles.SelectMany(row => row).ToArray<Control>());
         Controls.AddRange(_partTiles.ToArray<Control>());
@@ -219,7 +219,7 @@ internal sealed class TrackerView : TrackerControl
             FocusChatInput();
         };
         _apTile.ValueClicked += () => ApValueClicked?.Invoke();
-        _forceSeedLink.LinkClicked += (_, _) => ForceSeedClicked?.Invoke();
+        _syncLink.LinkClicked += (_, _) => SyncGameClicked?.Invoke();
         _chatSend.Click += (_, _) => SubmitChat();
         _chatInput.KeyDown += (_, e) =>
         {
@@ -294,10 +294,12 @@ internal sealed class TrackerView : TrackerControl
             _hereNeededHeight = _here.NeededHeight;
             layoutChanged = true;
         }
-        if (_saveSeedBanner.Visible != state.SaveSeedMismatch)
+        if (state.SyncBanner is { } bannerText && _syncBanner.Text != bannerText)
+            _syncBanner.Text = bannerText;
+        if (_syncBanner.Visible != state.SyncBanner is not null)
         {
-            _saveSeedBanner.Visible = state.SaveSeedMismatch;
-            _forceSeedLink.Visible = state.SaveSeedMismatch;
+            _syncBanner.Visible = state.SyncBanner is not null;
+            _syncLink.Visible = state.SyncBanner is not null;
             layoutChanged = true;
         }
         bool showParrot = state.Goal is GoalState.Parrot;
@@ -507,10 +509,10 @@ internal sealed class TrackerView : TrackerControl
         _apTile.SetBounds(_gameTile.Right + gap, tileTop, _hintsTile.Left - gap - (_gameTile.Right + gap), tileHeight);
 
         int top = barHeight;
-        if (_saveSeedBanner.Visible)
+        if (_syncBanner.Visible)
         {
-            _saveSeedBanner.SetBounds(0, top, width, S(BannerTextHeight));
-            _forceSeedLink.SetBounds(0, _saveSeedBanner.Bottom, width, S(BannerHeight) - S(BannerTextHeight));
+            _syncBanner.SetBounds(0, top, width, S(BannerTextHeight));
+            _syncLink.SetBounds(0, _syncBanner.Bottom, width, S(BannerHeight) - S(BannerTextHeight));
             top += S(BannerHeight);
         }
 
@@ -593,7 +595,7 @@ internal sealed class TrackerView : TrackerControl
     {
         Graphics g = e.Graphics;
         int width = ClientSize.Width, height = ClientSize.Height;
-        int top = S(CommandBarHeight) + (_saveSeedBanner.Visible ? S(BannerHeight) : 0);
+        int top = S(CommandBarHeight) + (_syncBanner.Visible ? S(BannerHeight) : 0);
         int bottomTop = top + S(TrackerHeight);
         int goalLeft = width - S(GoalWidth);
         int chatTop = height - S(ChatRowHeight);

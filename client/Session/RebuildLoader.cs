@@ -40,6 +40,10 @@ internal sealed class RebuildLoader
     private Trigger _readTrigger;
     private (string Seed, string Slot)? _readFor;
 
+    /// <summary>Why the last rebuild failed, until the next one starts, the client detaches or it connects again. Null if
+    /// it didn't.</summary>
+    public string? LastFailure { get; private set; }
+
     public RebuildLoader(SessionContext ctx, ClassSync classSync)
     {
         _ctx = ctx;
@@ -47,9 +51,12 @@ internal sealed class RebuildLoader
     }
 
     /// <summary>Forgets everything tied to the current game tree. Call when the tree is rebuilt (save load) or the
-    /// client detaches. A read still in flight is dropped, as its result was meant for the old tree.</summary>
-    public void Reset()
+    /// client detaches. A read still in flight is dropped, as its result was meant for the old tree. A failure is kept
+    /// for the banner until the client detaches (<paramref name="detaching"/>), connects again or the next rebuild starts.</summary>
+    public void Reset(bool detaching = false)
     {
+        if (detaching)
+            LastFailure = null;
         _newGameDecided = false;
         _loadRequested = false;
         _reloadRequested = false;
@@ -57,6 +64,10 @@ internal sealed class RebuildLoader
         _read = null;
         _readFor = null;
     }
+
+    /// <summary>Drops the last failure, as when connecting again: it was about the old connection's slot. Leaves a
+    /// load in flight alone.</summary>
+    public void ClearFailure() => LastFailure = null;
 
     /// <summary>Whether the seed has the Skip Intro option on. False for seeds without the slot data key.</summary>
     public static bool IsSkipIntroEnabled(IReadOnlyDictionary<string, object>? slotData)
@@ -173,6 +184,7 @@ internal sealed class RebuildLoader
             Fail("not connected to an AP server");
             return false;
         }
+        LastFailure = null;
         _readTrigger = trigger;
         _readFor = (seedName, slotName);
         _read = _ctx.Ap.ReadSlotStorageAsync(SavelessState.RebuildKeys);
@@ -327,6 +339,7 @@ internal sealed class RebuildLoader
 
     private void Fail(string reason)
     {
+        LastFailure = reason;
         string message = $"Couldn't rebuild the game: {reason}. Use /reload to try again.";
         _ctx.Report.ReportAction(false, message);
         _ctx.Report.AppendServerLog($"CLIENT: {message}", bold: true);

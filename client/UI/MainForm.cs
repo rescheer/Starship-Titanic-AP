@@ -74,7 +74,7 @@ public sealed class MainForm : Form
             RefreshView();
         };
         _view.ChatSubmitted += DoSendChatMessage;
-        _view.ForceSeedClicked += () => _session.SubmitChat("/force_seed");
+        _view.SyncGameClicked += _session.RequestReload;
         _view.HintRequested += DoRequestHints;
 
         _session.Start();
@@ -244,7 +244,7 @@ public sealed class MainForm : Form
             directToInventory ? "Direct" : $"{mailCount} waiting",
             !directToInventory && mailCount > 0,
             mailItems,
-            _session.Options.EnforceSaveSeedGuard && _session.SaveSeedGuardState == SaveSeedGuardState.Blocked,
+            _session.SyncBanner,
             RoomTiles.Decks.Select(deck => BuildDeck(deck, connected, receivedItems, passengerClass, titaniaRepaired)).ToArray(),
             BuildHere(connected),
             BuildGoal(connected, receivedItems)));

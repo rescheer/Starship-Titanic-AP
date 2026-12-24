@@ -200,7 +200,15 @@ internal sealed partial class ClientSession : IDisposable, ISessionReporter
         return _apConnection.SendCommand(text);
     }
 
-    /// <summary>The client's reload button: the same as /reload.</summary>
+    /// <summary>The red banner's text, with its "Sync game to slot" link, or null to hide it: the last rebuild failed,
+    /// or the running game belongs to another seed or slot.</summary>
+    internal string? SyncBanner =>
+        _rebuildLoader.LastFailure is not null ? "Couldn't sync the game to this slot (see the log)"
+        : Options.EnforceSaveSeedGuard && _saveSeedGuard.State == SaveSeedGuardState.Blocked
+            ? "This game belongs to another seed or slot. AP sync is paused"
+        : null;
+
+    /// <summary>The client's reload button and the banner's link: the same as /reload.</summary>
     internal void RequestReload()
     {
         string message = _rebuildLoader.RequestReload();
@@ -259,6 +267,7 @@ internal sealed partial class ClientSession : IDisposable, ISessionReporter
                 _sentRoomVisitChecks.Clear();
                 _sentPointOfInterestChecks.Clear();
                 _saveSeedGuard.Reset();
+                _rebuildLoader.ClearFailure();
                 _classSync.ResyncFromItems();
                 _parrotHuntSync.ResyncFromItems();
                 SyncRoomAssignHook();
