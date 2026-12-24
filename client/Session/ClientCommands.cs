@@ -8,6 +8,7 @@ internal sealed class ClientCommands
     private readonly SessionContext _ctx;
     private readonly SaveSeedGuard _saveSeedGuard;
     private readonly ItemSync _itemSync;
+    private readonly RebuildLoader _rebuildLoader;
 
     /// <summary>A client command: its handler, which receives the rest of the line as its arguments, plus the
     /// usage line and description /help shows for it.</summary>
@@ -16,11 +17,12 @@ internal sealed class ClientCommands
     /// <summary>Command name (without the "/") to command, in the order /help lists them.</summary>
     private readonly Dictionary<string, Command> _commands;
 
-    public ClientCommands(SessionContext ctx, SaveSeedGuard saveSeedGuard, ItemSync itemSync)
+    public ClientCommands(SessionContext ctx, SaveSeedGuard saveSeedGuard, ItemSync itemSync, RebuildLoader rebuildLoader)
     {
         _ctx = ctx;
         _saveSeedGuard = saveSeedGuard;
         _itemSync = itemSync;
+        _rebuildLoader = rebuildLoader;
         _commands = new(StringComparer.OrdinalIgnoreCase)
         {
             ["help"] = new("/help", "list the client's commands", _ => PrintHelp()),
@@ -30,6 +32,7 @@ internal sealed class ClientCommands
             ["return"] = new("/return <item>", "move a received item back into your inventory", ReturnItem),
             ["getmail"] = new("/getmail", "move all AP items waiting in the mail into your inventory", _ => GetMail()),
             ["loc"] = new("/loc", "show your current room/node/view", _ => PrintLocation()),
+            ["reload"] = new("/reload", "replace the running game with this slot's, rebuilt from the AP server", _ => Reload()),
             ["clues"] = new("/clues", "show the Parrot Hunt clues revealed so far", _ => PrintClues()),
             ["force_seed"] = new("/force_seed", "bypass the save/seed guard by tagging this save with the current seed",
                 _ => ForceSeed()),
@@ -192,6 +195,14 @@ internal sealed class ClientCommands
     private void ReportReturn(bool success, string message)
     {
         _ctx.Report.ReportAction(success, message);
+        _ctx.Report.AppendServerLog($"CLIENT: {message}");
+        _ctx.ShowPetMessage($"AP: {message}");
+    }
+
+    /// <summary>/reload: rebuilds this slot's game from the stored state and loads it.</summary>
+    private void Reload()
+    {
+        string message = _rebuildLoader.RequestReload();
         _ctx.Report.AppendServerLog($"CLIENT: {message}");
         _ctx.ShowPetMessage($"AP: {message}");
     }

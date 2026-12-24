@@ -47,12 +47,12 @@ public sealed class SavelessRebuildTests : IDisposable
             Assert.True(tree.FindAll(item.Name).Count(o => o.IsGameObject) == 1, $"{item.Name} isn't exactly one game object");
     }
 
-    /// <summary>A slot's first game: nothing stored, not checked in.</summary>
+    /// <summary>A slot's first game, as RebuildLoader builds it: nothing stored, not checked in, the prior class kept.</summary>
     [Fact]
     public void AnEmptyStateBuildsTheSkipIntroSave()
     {
         byte[] newGame = NewGame();
-        var empty = new RebuildInput(new Dictionary<string, StoredItem>(), null, 4, 4);
+        var empty = new RebuildInput(new Dictionary<string, StoredItem>(), null, 4, PriorClass: null);
 
         (byte[] file, List<string> unknown) = SavelessRebuild.Build(newGame, SeedTag, empty);
 

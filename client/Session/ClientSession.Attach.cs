@@ -259,7 +259,7 @@ internal sealed partial class ClientSession
         _conversationsAddrShown = false;
         _pendingVanillaRoomAssignmentClass = null;
         _parrotHuntSync.Reset();
-        _skipIntro.Reset();
+        _rebuildLoader.Reset();
         _itemSync.ClearTitaniaPartsInHand();
         _saveSeedGuard.Reset();
         GameState.ClearClassNameCache();

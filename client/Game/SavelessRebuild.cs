@@ -3,11 +3,12 @@ namespace StarshipTitanicAp;
 /// <summary>What a rebuild is made from: the stored state, plus the class, which isn't stored because
 /// <see cref="ClassSync"/> works it out from items and checks.</summary>
 /// <param name="Position">Where the player starts. Null keeps the Skip Intro save's, the Embarkation Lobby.</param>
+/// <param name="PriorClass">Null keeps the Skip Intro save's.</param>
 internal sealed record RebuildInput(
     IReadOnlyDictionary<string, StoredItem> Items,
     StoredPosition? Position,
     int PassengerClass,
-    int PriorClass);
+    int? PriorClass);
 
 /// <summary>Builds the save a connected game runs: the Skip Intro save, with the stored state applied.</summary>
 internal static class SavelessRebuild
@@ -71,7 +72,7 @@ internal static class SavelessRebuild
         {
             PetActive = true,
             PassengerClass = input.PassengerClass,
-            PriorClass = input.PriorClass,
+            PriorClass = input.PriorClass ?? tree.GameState.PriorClass,
         };
         if (input.Position is StoredPosition p)
         {

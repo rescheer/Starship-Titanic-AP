@@ -18,6 +18,7 @@ public sealed partial class DebugForm
         Checked = true,
     };
     private readonly Button _btnForceTagSaveSeed = new() { Text = "Force-Tag Save With Current Seed", Width = 240 };
+    private readonly Button _btnReload = new() { Text = "Reload Slot's Game (/reload)", Width = 240 };
     private readonly CheckBox _chkTakeUngrantedItems = new()
     {
         Text = "Take ungranted items away from player's inventory",
@@ -49,6 +50,10 @@ public sealed partial class DebugForm
         layout.Controls.Add(SectionLabel("Save / AP-Seed Guard"));
         layout.Controls.Add(_chkEnforceSaveSeedGuard);
         layout.Controls.Add(_btnForceTagSaveSeed);
+
+        layout.Controls.Add(Spacer());
+        layout.Controls.Add(SectionLabel("Saveless"));
+        layout.Controls.Add(_btnReload);
 
         layout.Controls.Add(Spacer());
         layout.Controls.Add(SectionLabel("Item Tracking"));

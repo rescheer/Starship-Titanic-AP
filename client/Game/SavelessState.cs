@@ -45,11 +45,38 @@ internal readonly record struct StoredPosition(
     string? SecondClassExit = null,
     string? FirstClassExit = null);
 
+/// <summary>What the stored state holds about the player's class: only whether they've checked in with the DeskBot,
+/// which no check shows.</summary>
+internal readonly record struct StoredClass(bool CheckedIn);
+
 /// <summary>The bookkeeping that goes with the stored state.</summary>
 /// <param name="Generation">Goes up by one with each write. A client that finds a higher number stored than its own
 /// has been overtaken by another, and stops writing.</param>
 /// <param name="SeedTag">The <see cref="SaveSeedTag"/> of the slot the state belongs to.</param>
 internal readonly record struct SavelessMeta(long Generation, long SeedTag);
+
+/// <summary>Everything a rebuild reads, decoded. A slot's first game has none of it.</summary>
+internal sealed record StoredSnapshot(
+    SavelessMeta? Meta,
+    IReadOnlyDictionary<string, StoredItem> Items,
+    StoredPosition? Position,
+    StoredClass? Class)
+{
+    /// <summary>Nothing stored yet: the slot hasn't had a game captured.</summary>
+    public bool IsEmpty => Meta is null && Items.Count == 0 && Position is null && Class is null;
+
+    /// <summary>Decodes the values of <see cref="SavelessState.RebuildKeys"/>; a key missing from
+    /// <paramref name="values"/> reads as not stored. Throws <see cref="SavelessFormatException"/>.</summary>
+    public static StoredSnapshot Decode(IReadOnlyDictionary<string, JToken?> values)
+    {
+        JToken? Get(string key) => values.TryGetValue(key, out JToken? value) ? value : null;
+        return new StoredSnapshot(
+            SavelessState.DecodeMeta(Get(SavelessState.MetaKey)),
+            SavelessState.DecodeItems(Get(SavelessState.ItemsKey)),
+            SavelessState.DecodePosition(Get(SavelessState.PositionKey)),
+            SavelessState.DecodeClass(Get(SavelessState.ClassKey)));
+    }
+}
 
 /// <summary>Thrown when a stored value can't be read: <see cref="UnknownVersion"/> if a newer client wrote it, or
 /// otherwise because it's malformed.</summary>
@@ -74,6 +101,10 @@ internal static class SavelessState
     public const string MetaKey = "st_saveless_meta";
     public const string ItemsKey = "st_saveless_items";
     public const string PositionKey = "st_saveless_position";
+    public const string ClassKey = "st_saveless_class";
+
+    /// <summary>Every key a rebuild reads.</summary>
+    public static readonly IReadOnlyList<string> RebuildKeys = [MetaKey, ItemsKey, PositionKey, ClassKey];
 
     private const string VersionField = "v";
 
@@ -206,6 +237,17 @@ internal static class SavelessState
             ReadOptionalString(PositionKey, o, "second_class_exit"),
             ReadOptionalString(PositionKey, o, "first_class_exit"));
     }
+
+    // Class: {"v": 1, "checked_in": true}. Checks can't show check-in, which isn't a location. The class itself comes
+    // from items or upgrade checks (ClassSync), so it isn't stored.
+    public static JObject EncodeClass(StoredClass stored) => new()
+    {
+        [VersionField] = FormatVersion,
+        ["checked_in"] = stored.CheckedIn,
+    };
+
+    public static StoredClass? DecodeClass(JToken? value) =>
+        Open(ClassKey, value) is JObject o ? new StoredClass(ReadBool(ClassKey, o, "checked_in", "the class")) : null;
 
     /// <summary>Null for a key that isn't stored. Otherwise the value as an object, once its version is known.</summary>
     private static JObject? Open(string key, JToken? value)

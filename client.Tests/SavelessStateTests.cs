@@ -107,10 +107,63 @@ public class SavelessStateTests
             Assert.Null(SavelessState.DecodeMeta(missing));
             Assert.Empty(SavelessState.DecodeItems(missing));
             Assert.Null(SavelessState.DecodePosition(missing));
+            Assert.Null(SavelessState.DecodeClass(missing));
         }
     }
 
-    public static TheoryData<string> Keys => [SavelessState.MetaKey, SavelessState.ItemsKey, SavelessState.PositionKey];
+    [Fact]
+    public void ClassRoundTrips()
+    {
+        JObject encoded = SavelessState.EncodeClass(new StoredClass(CheckedIn: true));
+
+        Assert.Equal("""{"v":1,"checked_in":true}""", Json(encoded));
+        Assert.Equal(new StoredClass(true), SavelessState.DecodeClass(ViaServer(encoded)));
+        Assert.Equal(new StoredClass(false), SavelessState.DecodeClass(ViaServer(SavelessState.EncodeClass(new StoredClass(false)))));
+    }
+
+    [Theory]
+    [InlineData("""{"v":1}""")]
+    [InlineData("""{"v":1,"checked_in":1}""")]
+    [InlineData("""{"v":1,"checked_in":"true"}""")]
+    public void RefusesMalformedClass(string json) =>
+        Assert.Throws<SavelessFormatException>(() => SavelessState.DecodeClass(JToken.Parse(json)));
+
+    [Fact]
+    public void SnapshotOfNothingStoredIsEmpty()
+    {
+        Assert.True(StoredSnapshot.Decode(new Dictionary<string, JToken?>()).IsEmpty);
+        Assert.True(StoredSnapshot.Decode(SavelessState.RebuildKeys.ToDictionary(k => k, _ => (JToken?)null)).IsEmpty);
+    }
+
+    [Fact]
+    public void SnapshotDecodesEveryKey()
+    {
+        var values = new Dictionary<string, JToken?>
+        {
+            [SavelessState.MetaKey] = ViaServer(SavelessState.EncodeMeta(new SavelessMeta(3, 7))),
+            [SavelessState.ItemsKey] = ViaServer(SavelessState.EncodeItems(new Dictionary<string, StoredItem> { ["Lemon"] = new(ItemPlace.Hidden, Delivered) })),
+            [SavelessState.PositionKey] = ViaServer(SavelessState.EncodePosition(new StoredPosition(1, 2, 3, 1, 1, 0, 1, 1, 838001))),
+            [SavelessState.ClassKey] = ViaServer(SavelessState.EncodeClass(new StoredClass(true))),
+        };
+
+        StoredSnapshot snapshot = StoredSnapshot.Decode(values);
+
+        Assert.False(snapshot.IsEmpty);
+        Assert.Equal(new SavelessMeta(3, 7), snapshot.Meta);
+        Assert.Equal(new StoredItem(ItemPlace.Hidden, Delivered), snapshot.Items["Lemon"]);
+        Assert.Equal(838001u, snapshot.Position?.LocationCode);
+        Assert.Equal(new StoredClass(true), snapshot.Class);
+    }
+
+    /// <summary>Any one key stored means the slot has had a game captured.</summary>
+    [Fact]
+    public void SnapshotWithOnlyTheClassIsNotEmpty() =>
+        Assert.False(StoredSnapshot.Decode(new Dictionary<string, JToken?>
+        {
+            [SavelessState.ClassKey] = SavelessState.EncodeClass(new StoredClass(false)),
+        }).IsEmpty);
+
+    public static TheoryData<string> Keys => [.. SavelessState.RebuildKeys];
 
     private static void Decode(string key, JToken value)
     {
@@ -118,6 +171,7 @@ public class SavelessStateTests
         {
             case SavelessState.MetaKey: SavelessState.DecodeMeta(value); break;
             case SavelessState.ItemsKey: SavelessState.DecodeItems(value); break;
+            case SavelessState.ClassKey: SavelessState.DecodeClass(value); break;
             default: SavelessState.DecodePosition(value); break;
         }
     }
@@ -126,6 +180,7 @@ public class SavelessStateTests
     {
         SavelessState.MetaKey => SavelessState.EncodeMeta(new SavelessMeta(1, 1)),
         SavelessState.ItemsKey => SavelessState.EncodeItems(new Dictionary<string, StoredItem> { ["Lemon"] = new(ItemPlace.Hidden, Delivered) }),
+        SavelessState.ClassKey => SavelessState.EncodeClass(new StoredClass(true)),
         _ => SavelessState.EncodePosition(new StoredPosition(1, 1, 1, 1, 1, 1, 1, 1, 1)),
     };
 

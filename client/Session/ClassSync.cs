@@ -116,6 +116,11 @@ internal sealed class ClassSync
         _ctx.Report.ReportAction(ok, $"Titania repaired: restored {PassengerClassNames.GetName(realClass)} in place of Bridge access");
     }
 
+    /// <summary>The class a rebuilt game starts with: None until the player has checked in, and then the class
+    /// <see cref="RealClassAfterRepair"/> gives. Null until slot data is known.</summary>
+    public int? ClassForRebuild(bool checkedIn) =>
+        checkedIn ? RealClassAfterRepair() : _ctx.Ap.KnownSlotData is null ? null : (int)PassengerClass.None;
+
     /// <summary>The class the player holds after Titania's repair, which the saved class can't be trusted for: the
     /// items' class, or under vanilla class upgrades the DeskBot upgrade checks, and Third (checked in) otherwise. Null
     /// until slot data is known.</summary>

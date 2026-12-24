@@ -5,6 +5,7 @@ using Archipelago.MultiClient.Net.Helpers;
 using Archipelago.MultiClient.Net.MessageLog.Messages;
 using Archipelago.MultiClient.Net.Models;
 using Archipelago.MultiClient.Net.Packets;
+using Newtonsoft.Json.Linq;
 
 namespace StarshipTitanicAp;
 
@@ -305,6 +306,32 @@ public sealed class ArchipelagoConnection : IDisposable
             try { await session.Socket.DisconnectAsync(); } catch { /* best-effort cleanup */ }
             RaiseState(ApConnectionState.ConnectionFailed, detail);
         }
+    }
+
+    /// <summary>Reads slot-scoped data storage keys, as one snapshot of this connection. Null if not connected, or if
+    /// the connection closed or changed slot before every key arrived (the values would mix two slots). A key that
+    /// isn't stored reads as a null token.</summary>
+    public async Task<Dictionary<string, JToken?>?> ReadSlotStorageAsync(IReadOnlyList<string> keys)
+    {
+        if (_session is not { } session)
+            return null;
+
+        var values = new Dictionary<string, JToken?>(StringComparer.Ordinal);
+        try
+        {
+            foreach (string key in keys)
+            {
+                Task<JToken> read = session.DataStorage[Scope.Slot, key].GetAsync();
+                if (await Task.WhenAny(read, Task.Delay(SendTimeoutMs)) != read)
+                    return null;
+                values[key] = await read;
+            }
+        }
+        catch (Exception)
+        {
+            return null; // the socket closed mid-read
+        }
+        return ReferenceEquals(_session, session) ? values : null;
     }
 
     /// <summary>Sends a chat message to the server as a SayPacket.</summary>

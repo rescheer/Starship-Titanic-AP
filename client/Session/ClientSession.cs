@@ -20,7 +20,7 @@ internal sealed partial class ClientSession : IDisposable, ISessionReporter
     private readonly ClassSync _classSync;
     private readonly ItemSync _itemSync;
     private readonly ParrotHuntSync _parrotHuntSync;
-    private readonly SkipIntro _skipIntro;
+    private readonly RebuildLoader _rebuildLoader;
     private readonly ClientCommands _commands;
 
     private readonly SynchronizationContext _uiContext;
@@ -80,8 +80,8 @@ internal sealed partial class ClientSession : IDisposable, ISessionReporter
         _classSync = new ClassSync(_ctx);
         _itemSync = new ItemSync(_ctx, _classSync);
         _parrotHuntSync = new ParrotHuntSync(_ctx);
-        _skipIntro = new SkipIntro(_ctx);
-        _commands = new ClientCommands(_ctx, _saveSeedGuard, _itemSync);
+        _rebuildLoader = new RebuildLoader(_ctx, _classSync);
+        _commands = new ClientCommands(_ctx, _saveSeedGuard, _itemSync, _rebuildLoader);
 
         _timer.Tick += (_, _) => OnTick();
         _apConnection.StateChanged += (state, message) => RunOnUiThread(() => OnApStateChanged(state, message));
@@ -198,6 +198,13 @@ internal sealed partial class ClientSession : IDisposable, ISessionReporter
             return true;
         }
         return _apConnection.SendCommand(text);
+    }
+
+    /// <summary>The client's reload button: the same as /reload.</summary>
+    internal void RequestReload()
+    {
+        string message = _rebuildLoader.RequestReload();
+        AppendServerLog($"CLIENT: {message}");
     }
 
     /// <summary>The debug UI's force-tag button: the same override as /force_seed, reported to the debug log only.</summary>
