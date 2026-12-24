@@ -71,6 +71,7 @@ internal sealed partial class ClientSession
                 HandleTreeReloaded();
                 return; // postLoad itself may still be running on the game thread - pick up fresh on the next tick
         }
+        ReportRefusals(SaveLoadHook.PollRefusals(_mem));
 
         _ctx.TickCount++;
 
@@ -191,6 +192,16 @@ internal sealed partial class ClientSession
         // Before the guard, which would otherwise tag and start syncing a new game that's about to be replaced.
         if (_rebuildLoader.Update(gameManager.Value, rnv))
             return;
+
+        ShowPendingRefusalMessage();
+
+        // Nothing syncs to a game whose saves the client can't keep away from the player's own: it would autosave over
+        // them. The red banner says so.
+        if (!SaveLoadHook.IsInstalled)
+        {
+            Ticked?.Invoke();
+            return;
+        }
 
         // --- Save/seed guard gate: everything below reads and writes the save on the AP server's behalf
         // (item syncing, location checks, mail delivery, class upgrades).

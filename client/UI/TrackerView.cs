@@ -30,7 +30,7 @@ internal sealed record TrackerState(
     string InLogicValue, bool InLogicAlert,
     string GoModeValue, bool GoModeHighlighted, string[] GoModeRequires,
     string MailLabel, string MailValue, bool MailHighlighted, string[] MailItems,
-    string? SyncBanner,
+    Banner? SyncBanner,
     DeckState[] Decks,
     HereState Here,
     GoalState Goal);
@@ -83,16 +83,18 @@ internal sealed class TrackerView : TrackerControl
     };
     private readonly LinkLabel _syncLink = new()
     {
-        Text = "Sync game to slot",
+        Text = Banner.SyncLinkText,
         TextAlign = ContentAlignment.TopCenter,
         Font = TrackerTheme.BodyFont,
         BackColor = TrackerTheme.Error,
+        ForeColor = TrackerTheme.Background, // for a hint, which has no link
         LinkColor = TrackerTheme.Background,
         ActiveLinkColor = TrackerTheme.Background,
         VisitedLinkColor = TrackerTheme.Background,
         LinkBehavior = LinkBehavior.AlwaysUnderline,
         Visible = false,
     };
+    private bool _bannerDetailIsLink = true;
 
     private readonly SectionHeader _roomsHeader = new("ROOMS");
     private readonly SectionHeader _roomsLegend = new("", // beside the Bridge, the one deck with space to spare
@@ -294,8 +296,18 @@ internal sealed class TrackerView : TrackerControl
             _hereNeededHeight = _here.NeededHeight;
             layoutChanged = true;
         }
-        if (state.SyncBanner is { } bannerText && _syncBanner.Text != bannerText)
-            _syncBanner.Text = bannerText;
+        if (state.SyncBanner is { } banner)
+        {
+            if (_syncBanner.Text != banner.Text)
+                _syncBanner.Text = banner.Text;
+            if (_syncLink.Text != banner.Detail || _bannerDetailIsLink != banner.DetailIsSyncLink)
+            {
+                _syncLink.Text = banner.Detail;
+                // An empty link area leaves plain text, which can't be clicked.
+                _syncLink.LinkArea = banner.DetailIsSyncLink ? new LinkArea(0, banner.Detail.Length) : new LinkArea(0, 0);
+                _bannerDetailIsLink = banner.DetailIsSyncLink;
+            }
+        }
         if (_syncBanner.Visible != state.SyncBanner is not null)
         {
             _syncBanner.Visible = state.SyncBanner is not null;

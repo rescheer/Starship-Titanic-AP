@@ -17,10 +17,10 @@ internal sealed partial class ClientSession
         {
             AttachStatus = $"Attached (PID {_mem.ProcessId}, base 0x{_mem.ModuleBase:X})";
             AppendServerLog($"CLIENT: Attached to Starship Titanic (PID {_mem.ProcessId})");
-            CheckReadyToPlay();
             ReportAddress("Module base", _mem.ModuleBase);
             ResetCachedState();
             InstallHooks();
+            CheckReadyToPlay(); // after the hooks, as it needs SaveLoadHook
 
             long? gameManager = GameState.ResolveGameManager(_mem);
             _ctx.GameManager = gameManager;
@@ -53,6 +53,7 @@ internal sealed partial class ClientSession
         AttachStatus = "Not attached";
         _readyToPlayLogged = false;
         _heldPetMessages.Clear();
+        _pendingRefusalMessage = null;
         ResetCachedState();
 
         foreach (string key in AddressLabels)
@@ -82,9 +83,9 @@ internal sealed partial class ClientSession
         SyncDeskBotClassHook();
 
         bool saveLoadHookOk = SaveLoadHook.Install(_mem);
-        ReportAction(saveLoadHookOk, "Install save-load detection hook");
+        ReportAction(saveLoadHookOk, "Install save-load hook (detection, and refusing real loads and saves)");
         if (!saveLoadHookOk)
-            AppendLog("SaveLoadHook: install failed (unexpected scummvm.exe build?) - loading a save while attached won't refresh cached addresses; detach and reattach after loading");
+            AppendServerLog("CLIENT: Couldn't protect your saved games in this game, so the client won't sync it. If the client closed without detaching, restart the game. Otherwise, check it's the supported ScummVM 2.9.1");
     }
 
     /// <summary>Installs the room assignment lock unless the seed leaves staterooms vanilla. Re-run once slot data

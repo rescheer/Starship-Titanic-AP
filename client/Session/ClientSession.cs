@@ -202,13 +202,17 @@ internal sealed partial class ClientSession : IDisposable, ISessionReporter
         return _apConnection.SendCommand(text);
     }
 
-    /// <summary>The red banner's text, with its "Sync game to slot" link, or null to hide it: the last rebuild failed,
-    /// or the running game belongs to another seed or slot.</summary>
-    internal string? SyncBanner =>
-        _rebuildLoader.LastFailure is not null ? "Couldn't sync the game to this slot (see the log)"
-        : _savelessSync.Problem is not null ? "This game stopped saving to the slot (see the log)"
+    /// <summary>The red banner, or null to hide it. The game's saves can't be protected, which only restarting the game
+    /// fixes; or, with the "Sync game to slot" link, the last rebuild failed, capture stopped, or the running game
+    /// belongs to another seed or slot.</summary>
+    internal Banner? SyncBanner =>
+        _mem.IsAttached && !SaveLoadHook.IsInstalled
+            ? Banner.WithHint("An error prevented the client from protecting your vanilla saves, so sync has been disabled",
+                "Restart the game. Your vanilla saves are safe. ")
+        : _rebuildLoader.LastFailure is not null ? Banner.WithSyncLink("Couldn't sync the game to this slot (see the log)")
+        : _savelessSync.Problem is not null ? Banner.WithSyncLink("This game stopped saving to the slot (see the log)")
         : Options.EnforceSaveSeedGuard && _saveSeedGuard.State == SaveSeedGuardState.Blocked
-            ? "This game belongs to another seed or slot. AP sync is paused"
+            ? Banner.WithSyncLink("This game belongs to another seed or slot. AP sync is paused")
         : null;
 
     /// <summary>The client's reload button and the banner's link: the same as /reload.</summary>
@@ -357,6 +361,8 @@ internal sealed partial class ClientSession : IDisposable, ISessionReporter
             return;
         if (!_mem.IsAttached || _apConnection.State != ApConnectionState.Connected)
             return;
+        if (!SaveLoadHook.IsInstalled)
+            return; // nothing syncs to a game whose saves can't be protected
 
         _readyToPlayLogged = true;
         AppendServerLog("Ready to Play!", bold: true);

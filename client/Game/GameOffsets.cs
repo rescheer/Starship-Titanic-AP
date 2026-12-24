@@ -380,6 +380,18 @@ public static class GameOffsets
     // operands; SaveLoadHook replays it verbatim.
     public const long ProjectLoadGameFunc = 0x23A63A0;
 
+    // Where the startup load in CMainGameWindow::applicationStarting (selectSavegame's slot) returns to, which is how
+    // SaveLoadHook tells it apart from loadGame's mid-game callers: the pending load in CMainGameWindow::draw (the PET's
+    // Load and the client's own rebuild, returning to 0x246EE95) and TitanicEngine::loadGameState (ScummVM's menu,
+    // 0x239C776). The game manager already exists at startup, so it can't tell them apart.
+    public const long LoadGameStartupReturn = 0x246F33F;
+
+    // CProjectItem::saveGame(int slotId, const CString &desc) - every save goes through it. Two callers:
+    // TitanicEngine::saveGameState (ScummVM's menu and its autosave), returning to SaveGameEngineReturn, and the PET's
+    // Save. Same prologue as loadGame (8 pushes + sub rsp,0xC8 = 19 bytes, no RIP-relative operands).
+    public const long ProjectSaveGameFunc = 0x23A6190;
+    public const long SaveGameEngineReturn = 0x239C7DE;
+
     // CProjectItem::postLoad() - called exactly once, from the tail of loadGame, after the loaded children have
     // been re-parented under the project (so the new tree is complete by the time it runs).
     public const long ProjectPostLoadFunc = 0x23A5410;
