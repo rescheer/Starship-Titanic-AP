@@ -208,7 +208,7 @@ internal sealed partial class ClientSession : IDisposable, ISessionReporter
     internal Banner? SyncBanner =>
         _mem.IsAttached && !SaveLoadHook.IsInstalled
             ? Banner.WithHint("An error prevented the client from protecting your vanilla saves, so sync has been disabled",
-                "Restart the game. Your vanilla saves are safe. ")
+                "Restart the game. Your vanilla saves are safe.")
         : _rebuildLoader.LastFailure is not null ? Banner.WithSyncLink("Couldn't sync the game to this slot (see the log)")
         : _savelessSync.Problem is not null ? Banner.WithSyncLink("This game stopped saving to the slot (see the log)")
         : Options.EnforceSaveSeedGuard && _saveSeedGuard.State == SaveSeedGuardState.Blocked
