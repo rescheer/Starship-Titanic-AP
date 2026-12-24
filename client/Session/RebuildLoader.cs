@@ -20,13 +20,16 @@ internal sealed class RebuildLoader
     private const string CdRomTrayClass = "CCDROMTray";
     private const string NoCd = "None";
 
-    private enum Trigger { NewGame, Reload }
+    private enum Trigger { Startup, NewGame, Reload }
 
     private readonly SessionContext _ctx;
     private readonly ClassSync _classSync;
 
     /// <summary>Whether the new-game check has run for this tree.</summary>
     private bool _newGameDecided;
+
+    /// <summary>Whether the startup load has been tried since the last reset.</summary>
+    private bool _startupDecided;
 
     /// <summary>Set once the game has been asked to load the rebuild, until the tree is rebuilt.</summary>
     private bool _loadRequested;
@@ -58,6 +61,7 @@ internal sealed class RebuildLoader
         if (detaching)
             LastFailure = null;
         _newGameDecided = false;
+        _startupDecided = false;
         _loadRequested = false;
         _reloadRequested = false;
         _reloadWaitReported = false;
@@ -109,6 +113,15 @@ internal sealed class RebuildLoader
         if (_loadRequested)
             return true;
 
+        if (_read is not null && _readTrigger == Trigger.Startup)
+        {
+            // The game started before the stored state came back: the player picked a new game or a save, or there
+            // were no saves. The checks below take it from here.
+            _ctx.Report.AppendLog("Rebuild: the game started before the stored state arrived - dropping the startup load");
+            _read = null;
+            _readFor = null;
+        }
+
         if (_read is not null)
         {
             if (!_read.IsCompleted)
@@ -142,6 +155,44 @@ internal sealed class RebuildLoader
             return sure && StartRead(Trigger.NewGame);
         }
         return false;
+    }
+
+    /// <summary>Moves the startup load along. Call on the ticks there's no game yet. While the copyright screen or the
+    /// startup save dialog shows, reads the stored state and has the game load the rebuild in place of what it would
+    /// have done. Waits for the connection and slot data, so a client that connects late still gets the chance.</summary>
+    public void UpdateStartup()
+    {
+        if (_loadRequested || !SaveLoadHook.IsInstalled)
+            return;
+
+        if (_read is not null)
+        {
+            if (_readTrigger != Trigger.Startup || !_read.IsCompleted)
+                return;
+            Dictionary<string, JToken?>? values = _read.Status == TaskStatus.RanToCompletion ? _read.Result : null;
+            (string Seed, string Slot)? readFor = _readFor;
+            _read = null;
+            _readFor = null;
+            FinishRebuild(Trigger.Startup, readFor, values, gameManager: null, rnv: null);
+            return;
+        }
+
+        if (_startupDecided || _ctx.Ap.SeedName is null || _ctx.Ap.SlotData is null || StartupSlotAddress() is null)
+            return;
+        _startupDecided = true;
+        StartRead(Trigger.Startup);
+    }
+
+    /// <summary>Where <c>g_vm->_loadSaveSlot</c> is, while the game is at its startup screens with no load pending:
+    /// the engine and its window exist, the window has no game manager yet, and the slot is still -1.</summary>
+    private long? StartupSlotAddress()
+    {
+        long? vm = _ctx.Mem.ReadInt64(_ctx.Mem.ModuleBase + GameOffsets.Step1);
+        long? window = vm is null or 0 ? null : _ctx.Mem.ReadInt64(vm.Value + GameOffsets.Step2);
+        if (window is null or 0 || _ctx.Mem.ReadInt64(window.Value + GameOffsets.GameManager) is not 0)
+            return null;
+        long slot = vm!.Value + GameOffsets.LoadSaveSlot;
+        return _ctx.Mem.ReadInt32(slot) == -1 ? slot : null;
     }
 
     /// <summary>A new game in Home with the PET off, in interactive mode, the intro not started. <paramref name="sure"/>
@@ -188,12 +239,12 @@ internal sealed class RebuildLoader
         _readTrigger = trigger;
         _readFor = (seedName, slotName);
         _read = _ctx.Ap.ReadSlotStorageAsync(SavelessState.RebuildKeys);
-        _ctx.Report.AppendLog($"Rebuild: reading the stored state ({(trigger == Trigger.NewGame ? "new game" : "/reload")})");
+        _ctx.Report.AppendLog($"Rebuild: reading the stored state ({trigger switch { Trigger.Startup => "startup", Trigger.NewGame => "new game", _ => "/reload" }})");
         return trigger == Trigger.NewGame;
     }
 
     private bool FinishRebuild(Trigger trigger, (string Seed, string Slot)? readFor,
-        Dictionary<string, JToken?>? values, long gameManager, RoomNodeView? rnv)
+        Dictionary<string, JToken?>? values, long? gameManager, RoomNodeView? rnv)
     {
         if (values is null || readFor is not { } slot
             || _ctx.Ap.SeedName != slot.Seed || _ctx.Ap.SlotName != slot.Slot)
@@ -220,21 +271,23 @@ internal sealed class RebuildLoader
             return false;
         }
 
-        // The game may have moved on while the read was out: a new game into the intro, or a reload's game out of
-        // interactive mode, where asking for a load isn't safe.
-        if (trigger == Trigger.NewGame)
+        // The game may have moved on while the read was out: past its startup screens, a new game into the intro, or
+        // a reload's game out of interactive mode, where asking for a load isn't safe.
+        switch (trigger)
         {
-            if (!IsUntouchedNewGame(gameManager, rnv, out bool sure) || !sure)
+            case Trigger.Startup when StartupSlotAddress() is null:
                 return false;
-            if (stored.IsEmpty && !IsSkipIntroEnabled(_ctx.Ap.SlotData))
-            {
-                _ctx.Report.AppendLog("Rebuild: this slot's first game, and Skip Intro is off - playing the intro");
+            case Trigger.NewGame when gameManager is not { } newGame || !IsUntouchedNewGame(newGame, rnv, out bool sure) || !sure:
                 return false;
-            }
+            case Trigger.Reload when gameManager is not { } running || !IsInteractive(running):
+                _reloadRequested = true; // try again once the game accepts a load
+                return false;
         }
-        else if (!IsInteractive(gameManager))
+        if (trigger != Trigger.Reload && stored.IsEmpty && !IsSkipIntroEnabled(_ctx.Ap.SlotData))
         {
-            _reloadRequested = true; // try again once the game accepts a load
+            _ctx.Report.AppendLog(trigger == Trigger.Startup
+                ? "Rebuild: this slot's first game, and Skip Intro is off - leaving the startup screens alone"
+                : "Rebuild: this slot's first game, and Skip Intro is off - playing the intro");
             return false;
         }
 
@@ -248,7 +301,9 @@ internal sealed class RebuildLoader
             stored.IsEmpty);
     }
 
-    private bool BuildAndLoad(long gameManager, long seedTag, RebuildInput input, bool firstGame)
+    /// <summary>Writes the rebuild to slot 100 and has the game load it: through the pending-load path while a game
+    /// runs, or at startup (<paramref name="gameManager"/> null) through <c>g_vm->_loadSaveSlot</c>.</summary>
+    private bool BuildAndLoad(long? gameManager, long seedTag, RebuildInput input, bool firstGame)
     {
         GameInstall? install = GameInstall.Find(_ctx.Mem.ProcessId, out string failureReason);
         if (install is null)
@@ -288,16 +343,15 @@ internal sealed class RebuildLoader
             Fail("couldn't update the game's list of saves");
             return false;
         }
-        if (!RequestLoad(gameManager))
+        if (gameManager is { } running ? !RequestLoad(running) : !RequestStartupLoad())
         {
             Fail("couldn't ask the game to load the save");
             return false;
         }
 
         _loadRequested = true;
-        _ctx.Report.ReportAction(true, firstGame
-            ? "Rebuild: loading a new game at the Embarkation Lobby"
-            : $"Rebuild: loading this slot's game ({input.Items.Count} stored items)");
+        string what = firstGame ? "a new game at the Embarkation Lobby" : $"this slot's game ({input.Items.Count} stored items)";
+        _ctx.Report.ReportAction(true, gameManager is null ? $"Rebuild: loading {what} at startup" : $"Rebuild: loading {what}");
         return true;
     }
 
@@ -319,6 +373,11 @@ internal sealed class RebuildLoader
             && _ctx.Mem.WriteInt32(directory + GameOffsets.CStringSizeOffset, 0)
             && _ctx.Mem.WriteByte(text.Value, 0);
     }
+
+    /// <summary>At startup the game waits for <c>g_vm->_loadSaveSlot</c> on the copyright screen and in the save
+    /// dialog, and loads the slot it names. Checked again here, as the game may have moved on since.</summary>
+    private bool RequestStartupLoad() =>
+        StartupSlotAddress() is { } slot && _ctx.Mem.WriteInt32(slot, SaveSlot);
 
     /// <summary>What CMainGameWindow::loadGame does, in the same order. The game picks it up on its own thread the next
     /// time it draws, which it only does once something on screen has changed, so the screen is marked as changed too.

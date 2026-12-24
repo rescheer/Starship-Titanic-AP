@@ -84,6 +84,7 @@ internal sealed partial class ClientSession
             _lastSeason = null;
             RoomNodeViewChanged?.Invoke(null, "menu / loading");
             ReportAddress("gameManager", null);
+            _rebuildLoader.UpdateStartup(); // the copyright screen or the startup save dialog
             return;
         }
 

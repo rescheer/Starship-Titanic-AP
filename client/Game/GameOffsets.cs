@@ -7,6 +7,11 @@ public static class GameOffsets
     public const long Step2 = 0xD0;
     public const long GameManager = 0x28;
 
+    // TitanicEngine::_loadSaveSlot, relative to step1 (g_vm; step2 is its _window). The copyright screen's wait and the
+    // startup CContinueSaveDialog both stop for it, and the game then loads that slot (CMainGameWindow::selectSavegame).
+    // From CProjectItem::loadGame, which sets it to -1: mov dword [g_vm + 0x190], -1.
+    public const long LoadSaveSlot = 0x190;
+
     // CMainGameWindow::_pendingLoadSlot, relative to step2 (the window)
     public const long PendingLoadSlot = 0x10;
 
