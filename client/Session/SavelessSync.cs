@@ -14,7 +14,11 @@ internal readonly record struct CaptureTarget(string Seed, string Slot, long See
 /// A capture is taken when an item or check-in changes (polled), when the room changes, and on a timer, then written
 /// once things have settled for a moment. Only keys whose value changed are sent, with the meta key and its next
 /// generation. Each write reads the meta key first: if another client has written since, this one stops writing.
-/// While disconnected, the latest capture waits and is written on reconnecting to the same slot.</summary>
+/// While disconnected, the latest capture waits and is written on reconnecting to the same slot.
+///
+/// The generation is also kept in the game's memory (<see cref="SaveSeedTag.ReadCaptureGeneration"/>), so a client
+/// that attaches to a game another client was capturing, such as after a client restart, carries on from it. A game
+/// of the slot's with no generation there isn't captured, and the player is told to /reload it.</summary>
 internal sealed class SavelessSync
 {
     private const int ItemPollTicks = 2 * ClientSession.InventoryIntervalTicks; // 2s
@@ -66,6 +70,13 @@ internal sealed class SavelessSync
 
     private long? _leaverAddr;
 
+    /// <summary>BeamBridge in the bound project, where the generation is kept, and whether it's there yet.</summary>
+    private long? _beamBridgeAddr;
+    private bool _generationMarked;
+
+    /// <summary>Whether this tree has been checked for a generation left by an earlier client.</summary>
+    private bool _resumeChecked;
+
     public SavelessSync(SessionContext ctx, ClassSync classSync)
     {
         _ctx = ctx;
@@ -95,6 +106,9 @@ internal sealed class SavelessSync
     public void OnTreeReloaded(bool rebuildLoaded)
     {
         _leaverAddr = null;
+        _beamBridgeAddr = null;
+        _generationMarked = false;
+        _resumeChecked = false;
         _lastRoom = null;
         if (rebuildLoaded && _expected is { } expected)
         {
@@ -127,6 +141,9 @@ internal sealed class SavelessSync
         _written.Clear();
         _leaverAddr = null;
         _lastRoom = null;
+        _beamBridgeAddr = null;
+        _generationMarked = false;
+        _resumeChecked = false;
         Problem = null;
     }
 
@@ -143,6 +160,8 @@ internal sealed class SavelessSync
     /// <summary>Runs each tick once the save/seed guard is Ok.</summary>
     public void Update(long gameManager, RoomNodeView? rnv)
     {
+        if (_target is null && Problem is null)
+            TryResume(gameManager);
         if (_target is not { } target || Problem is not null || _ctx.Project is not { } project)
             return;
         if (_boundProject is null)
@@ -162,6 +181,12 @@ internal sealed class SavelessSync
 
         if (!IsSafeToRead(gameManager) || rnv is not { } here)
             return;
+
+        if (!_generationMarked)
+        {
+            MarkGeneration(project);
+            _generationMarked = true; // once a failure is logged, it's only tried again after each write
+        }
 
         if (_waitingForLobby)
         {
@@ -309,6 +334,8 @@ internal sealed class SavelessSync
 
         _generation = next;
         _lastWrite = _ctx.TickCount;
+        if (_ctx.Project is { } project)
+            MarkGeneration(project);
         int bytes = 0;
         foreach ((string key, JToken value) in send)
         {
@@ -318,6 +345,50 @@ internal sealed class SavelessSync
         }
         string keys = string.Join(", ", values.Keys.Select(k => k.Replace("st_saveless_", "")));
         _ctx.Report.AppendLog($"Saveless: wrote generation {next} ({keys}; {bytes} bytes) - {cause}");
+    }
+
+    /// <summary>For a game this client didn't load, which the guard has found to be the connected slot's: carries on
+    /// capturing it from the generation an earlier client left in it. Without one, the game isn't captured, and the
+    /// player is told so once.</summary>
+    private void TryResume(long gameManager)
+    {
+        if (_resumeChecked || _expected is not null || _ctx.Project is not { } project
+            || _ctx.Ap.SeedName is not { } seed || _ctx.Ap.SlotName is not { } slot || !IsSafeToRead(gameManager))
+            return;
+        _resumeChecked = true;
+
+        long? beamBridge = SaveSeedTag.FindBeamBridgeAddress(_ctx.Mem, project);
+        if (beamBridge is null || SaveSeedTag.ReadCaptureGeneration(_ctx.Mem, beamBridge.Value) is not { } generation)
+        {
+            Problem = "the client didn't build it";
+            string message = "This game isn't saving to the slot, as the client didn't build it. " +
+                "Use /reload to load the slot's latest state.";
+            _ctx.Report.ReportAction(false, message);
+            _ctx.Report.AppendServerLog($"CLIENT: {message}", bold: true);
+            _ctx.ShowPetMessage($"AP: {message}");
+            return;
+        }
+
+        Start(new CaptureTarget(seed, slot, SaveSeedTag.ComputeSeedTag(seed, slot), generation), project);
+        _beamBridgeAddr = beamBridge;
+        _generationMarked = true;
+        _resumeChecked = true; // Start cleared it
+        // A first game with Skip Intro off whose intro hasn't reached the lobby yet.
+        _waitingForLobby = generation == 0 && GameState.ReadPetActive(_ctx.Mem, gameManager) != true;
+        _ctx.Report.AppendLog($"Saveless: carrying on capturing this game for slot {slot} (generation {generation}, " +
+            "left by an earlier client)");
+    }
+
+    /// <summary>Keeps the generation in the game, for a client that attaches later.</summary>
+    private void MarkGeneration(long project)
+    {
+        _beamBridgeAddr ??= SaveSeedTag.FindBeamBridgeAddress(_ctx.Mem, project);
+        if (_beamBridgeAddr is { } addr && SaveSeedTag.WriteCaptureGeneration(_ctx.Mem, addr, _generation))
+            return;
+        if (_generationMarked)
+            return; // already said
+        _ctx.Report.AppendLog("Saveless: couldn't keep the generation in the game - a client that attaches later " +
+            "won't carry on capturing it");
     }
 
     private void Fail(string reason)

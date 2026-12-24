@@ -141,7 +141,8 @@ public static class GameOffsets
     // _unused4 is this app's own per-item state storage (see ItemPersistedState.cs).
     // _unused3 is used by SaveSeedTag.cs, but only on the BeamBridge (Red Fuse) item.
     // _unused2 is this app's Music Room puzzle solved marker, but only on Ear 2 (see GameActions.MarkItemMusicSolved),
-    // and the count of Progressive Clues announced so far, but only on CarryParrot (see GameActions.ReadCluesAnnounced).
+    // the count of Progressive Clues announced so far, but only on CarryParrot (see GameActions.ReadCluesAnnounced),
+    // and the capture generation, in memory only, but only on BeamBridge (see SaveSeedTag.ReadCaptureGeneration).
     public const long GameObjectUnused1Offset = 0x58;
     public const long GameObjectUnused2Offset = 0x60;
     public const long GameObjectUnused3Offset = 0x68;

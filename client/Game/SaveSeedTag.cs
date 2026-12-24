@@ -49,4 +49,26 @@ public static class SaveSeedTag
     /// <summary>Stores tag as the double value it numerically represents, not as raw 64-bit bits.</summary>
     public static bool WriteSeedTag(MemoryReader mem, long beamBridgeAddr, long tag) =>
         mem.WriteInt64(beamBridgeAddr + GameOffsets.GameObjectUnused3Offset, BitConverter.DoubleToInt64Bits(tag));
+
+    /// <summary>The stored generation this game was last captured at, kept on BeamBridge's _unused2 as generation + 1,
+    /// so a client that attaches to a running game can carry on capturing it (see <see cref="SavelessSync"/>). Null
+    /// when the game isn't being captured: 0, as in every save, or unreadable. Only lives in memory, as a saveless game
+    /// is never saved.</summary>
+    public static long? ReadCaptureGeneration(MemoryReader mem, long beamBridgeAddr)
+    {
+        if (mem.ReadInt64(beamBridgeAddr + GameOffsets.GameObjectUnused2Offset) is not long raw)
+            return null;
+        double value = BitConverter.Int64BitsToDouble(raw);
+        return double.IsFinite(value) && value >= 1 && value <= MaxCaptureMarker && value == Math.Floor(value)
+            ? (long)value - 1
+            : null;
+    }
+
+    /// <summary>Records the generation <see cref="ReadCaptureGeneration"/> reads.</summary>
+    public static bool WriteCaptureGeneration(MemoryReader mem, long beamBridgeAddr, long generation) =>
+        generation >= 0 && generation < MaxCaptureMarker
+        && mem.WriteInt64(beamBridgeAddr + GameOffsets.GameObjectUnused2Offset, BitConverter.DoubleToInt64Bits(generation + 1));
+
+    // The largest integer a 32-bit float holds exactly, as for the seed tag, though this field is never saved.
+    private const long MaxCaptureMarker = 1 << 24;
 }

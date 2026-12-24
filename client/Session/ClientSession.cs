@@ -203,14 +203,14 @@ internal sealed partial class ClientSession : IDisposable, ISessionReporter
     }
 
     /// <summary>The red banner, or null to hide it. The game's saves can't be protected, which only restarting the game
-    /// fixes; or, with the "Sync game to slot" link, the last rebuild failed, capture stopped, or the running game
+    /// fixes; or, with the "Sync game to slot" link, the last rebuild failed, the game isn't being captured, or it
     /// belongs to another seed or slot.</summary>
     internal Banner? SyncBanner =>
         _mem.IsAttached && !SaveLoadHook.IsInstalled
             ? Banner.WithHint("An error prevented the client from protecting your vanilla saves, so sync has been disabled",
                 "Restart the game. Your vanilla saves are safe.")
         : _rebuildLoader.LastFailure is not null ? Banner.WithSyncLink("Couldn't sync the game to this slot (see the log)")
-        : _savelessSync.Problem is not null ? Banner.WithSyncLink("This game stopped saving to the slot (see the log)")
+        : _savelessSync.Problem is not null ? Banner.WithSyncLink("This game isn't saving to the slot (see the log)")
         : Options.EnforceSaveSeedGuard && _saveSeedGuard.State == SaveSeedGuardState.Blocked
             ? Banner.WithSyncLink("This game belongs to another seed or slot. AP sync is paused")
         : null;
@@ -220,21 +220,6 @@ internal sealed partial class ClientSession : IDisposable, ISessionReporter
     {
         string message = _rebuildLoader.RequestReload();
         AppendServerLog($"CLIENT: {message}");
-    }
-
-    /// <summary>The debug UI's force-tag button: the same override as /force_seed, reported to the debug log only.</summary>
-    internal void ForceTagSaveSeed()
-    {
-        ForceTagResult result = _saveSeedGuard.ForceTag();
-        ReportAction(result == ForceTagResult.Tagged, result switch
-        {
-            ForceTagResult.NotAttached => "Not attached",
-            ForceTagResult.GameNotResolved => "gameManager not resolved yet (menu / loading?)",
-            ForceTagResult.NotConnected => "Not connected to an AP server - no seed to tag with",
-            ForceTagResult.ProjectNotResolved => "Project not resolved yet",
-            ForceTagResult.BeamBridgeNotFound => "Could not locate BeamBridge to tag",
-            _ => "Force-tagged save with current AP seed",
-        });
     }
 
     internal void Connect(string server, string slot, string password)

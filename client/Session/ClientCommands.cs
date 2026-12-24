@@ -34,8 +34,6 @@ internal sealed class ClientCommands
             ["loc"] = new("/loc", "show your current room/node/view", _ => PrintLocation()),
             ["reload"] = new("/reload", "replace the running game with this slot's, rebuilt from the AP server", _ => Reload()),
             ["clues"] = new("/clues", "show the Parrot Hunt clues revealed so far", _ => PrintClues()),
-            ["force_seed"] = new("/force_seed", "bypass the save/seed guard by tagging this save with the current seed",
-                _ => ForceSeed()),
         };
     }
 
@@ -205,37 +203,5 @@ internal sealed class ClientCommands
         string message = _rebuildLoader.RequestReload();
         _ctx.Report.AppendServerLog($"CLIENT: {message}");
         _ctx.ShowPetMessage($"AP: {message}");
-    }
-
-    /// <summary>/force_seed: overrides the save/AP-seed guard by tagging the attached save with the connected seed.</summary>
-    private void ForceSeed()
-    {
-        ForceTagResult result = _saveSeedGuard.ForceTag();
-        (string log, string pet) = result switch
-        {
-            ForceTagResult.NotAttached or ForceTagResult.GameNotResolved => (
-                "/force_seed: not attached / game not resolved yet",
-                "AP: /force_seed failed - client isn't attached to the game yet."),
-            ForceTagResult.NotConnected => (
-                "/force_seed: not connected to an AP server - no seed to tag with",
-                "AP: /force_seed failed - not connected to an AP server."),
-            ForceTagResult.ProjectNotResolved => (
-                "/force_seed: project not resolved yet",
-                "AP: /force_seed failed - game state not resolved yet, try again in a moment."),
-            ForceTagResult.BeamBridgeNotFound => (
-                "/force_seed: could not locate BeamBridge to tag",
-                "AP: /force_seed failed - could not locate the BeamBridge item to tag."),
-            ForceTagResult.WriteFailed => (
-                "/force_seed: failed to write the guard tag",
-                "AP: /force_seed failed - see client log."),
-            _ => (
-                "/force_seed: save/AP-seed guard bypassed - this save is now tagged with the current seed/slot",
-                "AP: Save/seed guard bypassed - AP actions are re-enabled for this save."),
-        };
-
-        _ctx.Report.ReportAction(result == ForceTagResult.Tagged, log);
-        if (result is ForceTagResult.Tagged or ForceTagResult.WriteFailed)
-            _ctx.Report.AppendServerLog($"CLIENT: {log}", bold: true);
-        _ctx.ShowPetMessage(pet);
     }
 }

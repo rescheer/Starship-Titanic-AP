@@ -67,7 +67,6 @@ public sealed partial class DebugForm : Form
         _btnExportParentSnapshot.Click += (_, _) => DoExportParentSnapshot();
         _btnCopyParentAddress.Click += (_, _) => DoCopyParentAddress();
         _btnViewFields.Click += (_, _) => DoViewFields();
-        _btnForceTagSaveSeed.Click += (_, _) => _session.ForceTagSaveSeed();
         _btnReload.Click += (_, _) => _session.RequestReload();
 
         _lvMail.SelectedIndexChanged += (_, _) => UpdateMailButtonState();

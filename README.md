@@ -34,7 +34,6 @@ Usable in-game or in the client window:
   - **/help** - list all client commands
   - **/ap \<text\>** - sends \<text\> to the AP server from in game. Can be used to send server chat messages (/ap hi cuties!) or AP commands (/ap !players)
   - **/hint** - alias for /ap !hint. Used the same way as AP's !hint command
-  - **/force_seed** - forces the client to accept the current save as the correct save for the connected slot
   - **/return \<item\>** - [experimental] Returns an item to your inventory. Only works with items already received from the multiworld. Recommended only as a bug recovery tool
   - **/getmail** - (Succ-U-Bus item delivery mode only) moves all the pending granted AP items from the mail system straight into your inventory
   - **/loc** - prints your current location data

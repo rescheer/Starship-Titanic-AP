@@ -8,21 +8,9 @@ public enum SaveSeedGuardState
     Blocked,
 }
 
-/// <summary>Outcome of <see cref="SaveSeedGuard.ForceTag"/>.</summary>
-public enum ForceTagResult
-{
-    NotAttached,
-    GameNotResolved,
-    NotConnected,
-    ProjectNotResolved,
-    BeamBridgeNotFound,
-    WriteFailed,
-    Tagged,
-}
-
 /// <summary>Decides whether it's safe to sync the attached save with the connected AP seed, by checking the seed tag
 /// stored on the save's BeamBridge item (see <see cref="SaveSeedTag"/>). Tags fresh saves automatically; anything
-/// else that doesn't match blocks AP syncing until the player overrides it with <see cref="ForceTag"/>.</summary>
+/// else that doesn't match blocks AP syncing until /reload replaces the game with the slot's.</summary>
 internal sealed class SaveSeedGuard
 {
     private const int BeamBridgeMissLimit = 100; // 100 * 50ms = 5s
@@ -30,6 +18,7 @@ internal sealed class SaveSeedGuard
     // a save load, before SaveLoadHook.Poll reports Loading, and sees a half-rebuilt tree.
     private const int TagMismatchLimit = 5;
     private const int RecheckIntervalTicks = 40; // every 40 * 50ms = 2s, once verified
+    private const string ReloadHint = "Type /reload to replace it with the slot's game.";
 
     private readonly SessionContext _ctx;
     private int _beamBridgeMisses;
@@ -72,7 +61,7 @@ internal sealed class SaveSeedGuard
             _beamBridgeMisses++;
             if (_beamBridgeMisses > BeamBridgeMissLimit)
             {
-                Block("Save/seed guard: could not locate the BeamBridge item to verify this save's AP seed tag - blocking AP actions defensively. Force with /force_seed in game or client.");
+                Block("Save/seed guard: couldn't find the BeamBridge item to check which slot this game belongs to, so AP sync is paused.");
             }
             return;
         }
@@ -83,7 +72,7 @@ internal sealed class SaveSeedGuard
 
         if (stored is null)
         {
-            Block("Save/seed guard: failed to read BeamBridge's guard tag - blocking AP actions defensively");
+            Block("Save/seed guard: couldn't read which slot this game belongs to, so AP sync is paused.");
             return;
         }
 
@@ -110,12 +99,12 @@ internal sealed class SaveSeedGuard
                 }
                 else
                 {
-                    Block("Save/seed guard: failed to tag fresh save - blocking AP actions defensively.");
+                    Block("Save/seed guard: couldn't tag this new game for the slot, so AP sync is paused.");
                 }
             }
             else
             {
-                Block("Save/seed guard: existing save has no AP seed/slot tag (played without the client?) - blocking AP actions. Force with /force_seed in game or client.");
+                Block("Save/seed guard: this game wasn't built by the client for any slot (started without the client?), so AP sync is paused.");
             }
             return;
         }
@@ -125,32 +114,7 @@ internal sealed class SaveSeedGuard
         if (_tagMismatches < TagMismatchLimit)
             return;
 
-        Block("Save/seed guard: this save belongs to a different AP seed/slot - blocking AP actions to avoid corrupting it. Force with /force_seed in game or client.");
-    }
-
-    /// <summary>Unconditionally overwrites BeamBridge's save/seed guard tag with the currently connected AP seed,
-    /// unblocking the guard. Reports nothing itself - callers word the outcome for wherever they were invoked from.</summary>
-    public ForceTagResult ForceTag()
-    {
-        if (!_ctx.Mem.IsAttached)
-            return ForceTagResult.NotAttached;
-        if (_ctx.GameManager is null)
-            return ForceTagResult.GameNotResolved;
-        if (_ctx.Ap.SeedName is not { } seedName || _ctx.Ap.SlotName is not { } slotName)
-            return ForceTagResult.NotConnected;
-        if (_ctx.Project is not { } project)
-            return ForceTagResult.ProjectNotResolved;
-
-        long? beamBridgeAddr = SaveSeedTag.FindBeamBridgeAddress(_ctx.Mem, project);
-        if (beamBridgeAddr is null)
-            return ForceTagResult.BeamBridgeNotFound;
-
-        long tag = SaveSeedTag.ComputeSeedTag(seedName, slotName);
-        if (!SaveSeedTag.WriteSeedTag(_ctx.Mem, beamBridgeAddr.Value, tag))
-            return ForceTagResult.WriteFailed;
-
-        State = SaveSeedGuardState.Ok;
-        return ForceTagResult.Tagged;
+        Block("Save/seed guard: this game belongs to another AP seed or slot, so AP sync is paused.");
     }
 
     /// <summary>Common landing spot for every way <see cref="Evaluate"/> can end up Blocked.</summary>
@@ -161,9 +125,9 @@ internal sealed class SaveSeedGuard
         if (alreadyBlocked)
             return;
 
-        _ctx.Report.ReportAction(false, reason);
-        _ctx.Report.AppendServerLog($"CLIENT: {reason}", bold: true);
-        _ctx.ShowPetMessage("AP: This save's seed/slot tag doesn't match the connected seed/slot, so item/check syncing is paused. " +
-            "If you're sure this save and seed really belong together, type /force_seed in game or in the client to bypass the guard.");
+        string message = $"{reason} {ReloadHint}";
+        _ctx.Report.ReportAction(false, message);
+        _ctx.Report.AppendServerLog($"CLIENT: {message}", bold: true);
+        _ctx.ShowPetMessage($"AP: This game isn't this slot's, so AP sync is paused. {ReloadHint}");
     }
 }
