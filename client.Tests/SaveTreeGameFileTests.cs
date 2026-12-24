@@ -75,16 +75,19 @@ public sealed class SaveTreeGameFileTests : IDisposable
         lemon.MoveTo(hiddenRoom);
         lemon.Unused4 = 0x00C0FFEE;
         photograph.Visible = false;
+        photograph.IsPendingMail = true;
+        photograph.DestRoomFlags = 0xFFFFFFFE;
+        photograph.RoomFlags = 13290186;
         tree.GameState = tree.GameState with { PetActive = true, PassengerClass = 3, Room = 37, Node = 1, View = 3 };
 
         string edited = Path.Combine(_copies.FullName, "edited.000");
         File.WriteAllBytes(edited, tree.ToSaveFile());
         string[] python = PythonDump(edited).Split('\n');
 
-        Assert.Contains("3|CHose|Hose|HiddenRoom|0|0", python);
-        Assert.Contains("4|CHoseEnd|HoseEnd|Hose|0|0", python);
-        Assert.Contains($"3|CFruit|Lemon|HiddenRoom|{0x00C0FFEE}|0", python);
-        Assert.Contains("5|CPhotograph|Photograph|E|0|0", python);
+        Assert.Contains("3|CHose|Hose|HiddenRoom|0|0|0|0|0", python);
+        Assert.Contains("4|CHoseEnd|HoseEnd|Hose|0|0|0|0|0", python);
+        Assert.Contains($"3|CFruit|Lemon|HiddenRoom|{0x00C0FFEE}|0|0|0|0", python);
+        Assert.Contains($"5|CPhotograph|Photograph|E|0|0|1|{0xFFFFFFFE}|13290186", python);
         Assert.Contains("state|27611967 1 3 4 0 0 0 37 1 3 0", python);
         Assert.Equal(tree.Dump(), string.Join('\n', python));
 
@@ -95,7 +98,7 @@ public sealed class SaveTreeGameFileTests : IDisposable
         Assert.Equal(5, python.Except(before).Count());
     }
 
-    private static string Text(byte[] file)
+    internal static string Text(byte[] file)
     {
         using var input = new MemoryStream(file);
         using Stream stream = file[0] == 0x1F
@@ -106,7 +109,7 @@ public sealed class SaveTreeGameFileTests : IDisposable
         return Encoding.Latin1.GetString(output.ToArray());
     }
 
-    private static string GameDir()
+    internal static string GameDir()
     {
         string dir = Environment.GetEnvironmentVariable("ST_GAME_DIR") is { Length: > 0 } set ? set : DefaultGameDir;
         Assert.SkipUnless(File.Exists(Path.Combine(dir, "newgame.st")), $"No game found at {dir}; set ST_GAME_DIR");
@@ -138,7 +141,7 @@ public sealed class SaveTreeGameFileTests : IDisposable
         return copies;
     }
 
-    private static string PythonDump(string file)
+    internal static string PythonDump(string file)
     {
         string script = FindScript();
         var start = new ProcessStartInfo("python", ["-I", script, file])

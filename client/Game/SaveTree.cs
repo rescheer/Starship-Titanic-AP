@@ -217,7 +217,8 @@ internal sealed class SaveTree
     }
 
     /// <summary>One line per object, as tools/save_tree_dump.py prints them, so the two parsers can be compared:
-    /// "depth|class|name|parent|unused4|visible", with "-" for what an object doesn't have, then the game state.</summary>
+    /// "depth|class|name|parent|unused4|visible|pending|dest|roomflags", with "-" for what an object doesn't have,
+    /// then the game state.</summary>
     public string Dump()
     {
         var output = new StringBuilder();
@@ -228,11 +229,14 @@ internal sealed class SaveTree
         return output.ToString();
     }
 
+    private static string? Flag(bool? value) => value is bool b ? (b ? "1" : "0") : null;
+
     private static void DumpObject(StringBuilder output, SaveObject item, int depth)
     {
         string Or(string? value) => value ?? "-";
         output.Append($"{depth}|{item.ClassName}|{Or(item.RawName)}|{Or(item.Parent?.RawName)}|")
-            .Append($"{Or(item.Unused4?.ToString())}|{Or(item.Visible is bool v ? (v ? "1" : "0") : null)}\n");
+            .Append($"{Or(item.Unused4?.ToString())}|{Or(Flag(item.Visible))}|{Or(Flag(item.IsPendingMail))}|")
+            .Append($"{Or(item.DestRoomFlags?.ToString())}|{Or(item.RoomFlags?.ToString())}\n");
         foreach (SaveObject child in item.Children)
             DumpObject(output, child, depth + 1);
     }
@@ -283,6 +287,7 @@ internal sealed class SaveObject
         // CNamedItem::save writes the name, then CTreeItem and CMessageTarget write a 0 each, then one more 0.
         RawName = _lines.Length >= 7 ? ReadQuoted(_lines[^6]) : null;
         GameObjectFieldsLine = FindGameObjectFields();
+        GameObjectStartLine = FindGameObjectStart();
     }
 
     public string ClassName { get; }
@@ -299,6 +304,47 @@ internal sealed class SaveObject
     /// <summary>Whether the block has <c>CGameObject::save</c>'s fields, so <see cref="Unused4"/> and
     /// <see cref="Visible"/> can be used.</summary>
     public bool IsGameObject => GameObjectFieldsLine >= 0;
+
+    /// <summary>Line where <c>CGameObject::save</c> starts, or -1 if this isn't a game object. A class saves its own
+    /// fields before its parent's, so a game object's own fields are the lines just before this one.</summary>
+    private int GameObjectStartLine { get; }
+
+    /// <summary>A number its class saved <paramref name="linesBefore"/> lines before <c>CGameObject::save</c>'s.
+    /// Throws InvalidOperationException if this isn't a game object, or the line isn't a number.</summary>
+    public int GetOwnNumber(int linesBefore) =>
+        ReadNumber(OwnLine(linesBefore)) ?? throw new InvalidOperationException($"{this}: line {linesBefore} before its game object fields isn't a number");
+
+    public void SetOwnNumber(int linesBefore, int value)
+    {
+        GetOwnNumber(linesBefore);
+        int i = GameObjectStartLine - linesBefore;
+        _lines[i] = Indent(_lines[i]) + value.ToString(CultureInfo.InvariantCulture) + " ";
+    }
+
+    /// <summary>A string its class saved <paramref name="linesBefore"/> lines before <c>CGameObject::save</c>'s,
+    /// unescaped. Throws InvalidOperationException if this isn't a game object, or the line isn't a string.</summary>
+    public string GetOwnString(int linesBefore) =>
+        ReadQuoted(OwnLine(linesBefore)) is string raw
+            ? Unescape(raw)
+            : throw new InvalidOperationException($"{this}: line {linesBefore} before its game object fields isn't a string");
+
+    public void SetOwnString(int linesBefore, string value)
+    {
+        GetOwnString(linesBefore);
+        int i = GameObjectStartLine - linesBefore;
+        _lines[i] = Indent(_lines[i]) + "\"" + Escape(value) + "\" ";
+    }
+
+    private string OwnLine(int linesBefore)
+    {
+        if (GameObjectStartLine < 0)
+            throw new InvalidOperationException($"{this} isn't a game object");
+        int i = GameObjectStartLine - linesBefore;
+        // Line 2 is the class name.
+        if (linesBefore < 1 || i < 3)
+            throw new ArgumentOutOfRangeException(nameof(linesBefore), $"{this} has no line {linesBefore} before its game object fields");
+        return _lines[i];
+    }
 
     /// <summary>Line of the last "Resource Key..." label, which <c>CGameObject::save</c> writes after its own numbers,
     /// or -1 if this isn't a game object.</summary>
@@ -321,6 +367,33 @@ internal sealed class SaveObject
             bool visible = value ?? throw new ArgumentNullException(nameof(value));
             WriteGameObjectNumber(5, visible ? 1 : 0);
         }
+    }
+
+    /// <summary><c>CGameObject::_isPendingMail</c>: mail on its way to <see cref="DestRoomFlags"/>. Null if this
+    /// isn't a game object.</summary>
+    public bool? IsPendingMail
+    {
+        get => IsGameObject ? ReadNumber(_lines[GameObjectFieldsLine - 4]) != 0 : null;
+        set
+        {
+            bool pending = value ?? throw new ArgumentNullException(nameof(value));
+            WriteGameObjectNumber(4, pending ? 1 : 0);
+        }
+    }
+
+    /// <summary><c>CGameObject::_destRoomFlags</c>, saved as a signed number. Null if this isn't a game object.</summary>
+    public uint? DestRoomFlags
+    {
+        get => IsGameObject ? unchecked((uint)ReadNumber(_lines[GameObjectFieldsLine - 3])!.Value) : null;
+        set => WriteGameObjectNumber(3, unchecked((int)(value ?? throw new ArgumentNullException(nameof(value)))));
+    }
+
+    /// <summary><c>CGameObject::_roomFlags</c>: for mail, the station it waits at. Saved as a signed number. Null if
+    /// this isn't a game object.</summary>
+    public uint? RoomFlags
+    {
+        get => IsGameObject ? unchecked((uint)ReadNumber(_lines[GameObjectFieldsLine - 2])!.Value) : null;
+        set => WriteGameObjectNumber(2, unchecked((int)(value ?? throw new ArgumentNullException(nameof(value)))));
     }
 
     /// <summary>This object and everything under it, parents first.</summary>
@@ -387,6 +460,44 @@ internal sealed class SaveObject
                 return -1;
         }
         return k;
+    }
+
+    /// <summary><c>CGameObject::save</c> starts with its version, 7, then its movie range list's version, 0, and the
+    /// list's "L", all at the object's own indent. Its own fields follow, so the last such start before
+    /// <see cref="GameObjectFieldsLine"/> is the one.</summary>
+    private int FindGameObjectStart()
+    {
+        if (GameObjectFieldsLine < 0)
+            return -1;
+        for (int i = GameObjectFieldsLine - 3; i >= 3; i--)
+        {
+            if (_lines[i] == "\t7 " && _lines[i + 1] == "\t0 " && _lines[i + 2] == "\t\"L\" ")
+                return i;
+        }
+        return -1;
+    }
+
+    private static string Indent(string line) => line[..(line.Length - line.TrimStart('\t').Length)];
+
+    /// <summary>As <c>SimpleFile::writeString</c> escapes.</summary>
+    private static string Escape(string value)
+    {
+        var output = new StringBuilder(value.Length);
+        foreach (char c in value)
+        {
+            output.Append(c switch
+            {
+                '\r' => "\\r",
+                '\n' => "\\n",
+                '\t' => "\\t",
+                '"' => "\\\"",
+                '\\' => "\\\\",
+                '{' => "\\{",
+                '}' => "\\}",
+                _ => c.ToString(),
+            });
+        }
+        return output.ToString();
     }
 
     private void WriteGameObjectNumber(int linesBefore, int value)

@@ -5,7 +5,7 @@ file and their dumps must match.
 Usage: python save_tree_dump.py <file>
 
 The file may be gzip (a save), zlib (newgame.st) or already decompressed. Each line is
-"depth|class|name|parent|unused4|visible", with "-" for a field the object doesn't have, and the last line is
+"depth|class|name|parent|unused4|visible|pending|dest|roomflags", with "-" for a field the object doesn't have, and the last line is
 "state|" and the eleven numbers CGameManager::save writes first.
 
 This parser is written separately from SaveTree on purpose: it splits the file into lines and follows the markers,
@@ -66,7 +66,7 @@ def unquote(line):
 
 
 def game_object_fields(body):
-    """(unused4, visible) for a CGameObject, found by the shape CGameObject::save writes before its resource key."""
+    """(unused4, visible, pending, dest, roomflags) for a CGameObject, found by the shape CGameObject::save writes before its resource key."""
     keys = [i for i, line in enumerate(body) if line.strip('\t') == RESOURCE_KEY]
     if not keys:
         return None
@@ -74,7 +74,9 @@ def game_object_fields(body):
     if k < 12 or not all(FLOAT.match(body[k - n]) for n in (10, 11, 12)) \
             or not all(NUMBER.match(body[k - n]) for n in range(1, 10)):
         return None
-    return int(NUMBER.match(body[k - 6]).group(1)), int(NUMBER.match(body[k - 5]).group(1))
+    unused4, visible, pending, dest, room_flags = (int(NUMBER.match(body[k - n]).group(1)) for n in (6, 5, 4, 3, 2))
+    # The room flags are unsigned, but written with %d.
+    return unused4, visible, pending, dest % 2**32, room_flags % 2**32
 
 
 def main():
@@ -106,9 +108,9 @@ def main():
             continue
         name = unquote(body[-4]) if len(body) >= 5 else None
         fields = game_object_fields(body)
-        unused4, visible = fields if fields else ('-', '-')
+        fields = fields if fields else ('-',) * 5
         parent = stack[-1] if stack and stack[-1] is not None else '-'
-        out.append(f'{depth}|{label}|{name if name is not None else "-"}|{parent}|{unused4}|{visible}')
+        out.append('|'.join([str(depth), label, name if name is not None else '-', parent] + [str(f) for f in fields]))
         last = name
 
     tail = '\n'.join(lines[end:]).split()

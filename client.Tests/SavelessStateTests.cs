@@ -33,7 +33,7 @@ public class SavelessStateTests
         var items = new Dictionary<string, StoredItem>
         {
             ["Photograph"] = new(ItemPlace.Inventory, new ItemPersistedState(ItemStage.Inventory, true, ItemPulledFrom.None)),
-            ["Lemon"] = new(ItemPlace.Mail, Delivered),
+            ["Lemon"] = new(ItemPlace.Mail, Delivered, new StoredMail(Visible: false, Pending: false, 0, 838001)),
             ["Hose"] = new(ItemPlace.Hidden, new ItemPersistedState(ItemStage.Hidden, false, ItemPulledFrom.None)),
             ["Fuse"] = new(ItemPlace.Home, AllFlags),
         };
@@ -41,7 +41,7 @@ public class SavelessStateTests
 
         string expected =
             """{"v":1,"items":{"Fuse":{"place":"Home","state":ALL},"Hose":{"place":"Hidden","state":1},"Lemon":"""
-            + """{"place":"Mail","state":DELIVERED},"Photograph":{"place":"Inventory","state":259}}}""";
+            + """{"place":"Mail","state":DELIVERED,"mail":{"visible":false,"pending":false,"dest":0,"room_flags":838001}},"Photograph":{"place":"Inventory","state":259}}}""";
         Assert.Equal(expected.Replace("ALL", $"{AllFlags.Encode()}").Replace("DELIVERED", $"{Delivered.Encode()}"), Json(encoded));
         Assert.Equal(items.OrderBy(i => i.Key), SavelessState.DecodeItems(ViaServer(encoded)).OrderBy(i => i.Key));
         Assert.Equal(items.OrderBy(i => i.Key), SavelessState.DecodeItems(encoded).OrderBy(i => i.Key));
@@ -66,7 +66,8 @@ public class SavelessStateTests
     {
         var items = Items.All.Select((item, i) => (item.Name, Item: new StoredItem(
                 (ItemPlace)(1 + i % 3),
-                new ItemPersistedState((ItemStage)(i % 5), i % 2 == 0, (ItemPulledFrom)(i % 5), i % 3 == 0))))
+                new ItemPersistedState((ItemStage)(i % 5), i % 2 == 0, (ItemPulledFrom)(i % 5), i % 3 == 0),
+                1 + i % 3 == (int)ItemPlace.Mail ? new StoredMail(i % 2 == 0, i % 4 == 1, (uint)i * 0x0F0F0F0Fu, uint.MaxValue - (uint)i) : null)))
             .ToDictionary(p => p.Name, p => p.Item);
 
         Assert.Equal(items.OrderBy(i => i.Key), SavelessState.DecodeItems(ViaServer(SavelessState.EncodeItems(items))).OrderBy(i => i.Key));
@@ -75,10 +76,25 @@ public class SavelessStateTests
     [Fact]
     public void PositionRoundTrips()
     {
-        var position = new StoredPosition(Room: 37, Node: 12, View: 3);
+        var position = new StoredPosition(6, 1, 2, Floor: 20, Elevator: 1, RoomOnFloor: 3, Sublevel: 1, WellEntry: 1,
+            LocationCode: 4_000_000_000, SecondClassExit: "2ndClassLobby.Node 5.S", FirstClassExit: "1stClassLobby.Node 2.E");
         JObject encoded = SavelessState.EncodePosition(position);
 
-        Assert.Equal("""{"v":1,"room":37,"node":12,"view":3}""", Json(encoded));
+        Assert.Equal(
+            """{"v":1,"room":6,"node":1,"view":2,"floor":20,"elevator":1,"room_on_floor":3,"sublevel":1,"well":1,"location_code":4000000000,"second_class_exit":"2ndClass"""
+            + """Lobby.Node 5.S","first_class_exit":"1stClassLobby.Node 2.E"}""",
+            Json(encoded));
+        Assert.Equal(position, SavelessState.DecodePosition(ViaServer(encoded)));
+    }
+
+    [Fact]
+    public void PositionLeavesOutExitsThatArentSet()
+    {
+        var position = new StoredPosition(2, 6, 3, 1, 0, 0, 1, 0, 838001);
+        JObject encoded = SavelessState.EncodePosition(position);
+
+        Assert.Null(encoded["second_class_exit"]);
+        Assert.Null(encoded["first_class_exit"]);
         Assert.Equal(position, SavelessState.DecodePosition(ViaServer(encoded)));
     }
 
@@ -109,8 +125,8 @@ public class SavelessStateTests
     private static JObject Valid(string key) => key switch
     {
         SavelessState.MetaKey => SavelessState.EncodeMeta(new SavelessMeta(1, 1)),
-        SavelessState.ItemsKey => SavelessState.EncodeItems(new Dictionary<string, StoredItem> { ["Lemon"] = new(ItemPlace.Mail, Delivered) }),
-        _ => SavelessState.EncodePosition(new StoredPosition(1, 1, 1)),
+        SavelessState.ItemsKey => SavelessState.EncodeItems(new Dictionary<string, StoredItem> { ["Lemon"] = new(ItemPlace.Hidden, Delivered) }),
+        _ => SavelessState.EncodePosition(new StoredPosition(1, 1, 1, 1, 1, 1, 1, 1, 1)),
     };
 
     [Theory]
@@ -161,17 +177,46 @@ public class SavelessStateTests
     [InlineData("""{"v":1,"items":{"Lemon":{"place":"Home, Mail","state":1}}}""")]
     [InlineData("""{"v":1,"items":{"Lemon":{"place":2,"state":1}}}""")]
     [InlineData("""{"v":1,"items":{"Lemon":{"place":"Mail"}}}""")]
-    [InlineData("""{"v":1,"items":{"Lemon":{"place":"Mail","state":"1"}}}""")]
-    [InlineData("""{"v":1,"items":{"Lemon":{"place":"Mail","state":1.5}}}""")]
-    [InlineData("""{"v":1,"items":{"Lemon":{"place":"Mail","state":2147483648}}}""")]
-    [InlineData("""{"v":1,"items":{"Lemon":{"place":"Mail","state":99999999999999999999999}}}""")]
-    [InlineData("""{"v":1,"items":{"Lemon":{"place":"Mail","state":7}}}""")]          // stage 7
-    [InlineData("""{"v":1,"items":{"Lemon":{"place":"Mail","state":327681}}}""")]     // pulled from 5
-    [InlineData("""{"v":1,"items":{"Lemon":{"place":"Mail","state":8193}}}""")]       // an unknown flag bit
+    [InlineData("""{"v":1,"items":{"Lemon":{"place":"Hidden","state":"1"}}}""")]
+    [InlineData("""{"v":1,"items":{"Lemon":{"place":"Hidden","state":1.5}}}""")]
+    [InlineData("""{"v":1,"items":{"Lemon":{"place":"Hidden","state":2147483648}}}""")]
+    [InlineData("""{"v":1,"items":{"Lemon":{"place":"Hidden","state":99999999999999999999999}}}""")]
+    [InlineData("""{"v":1,"items":{"Lemon":{"place":"Hidden","state":7}}}""")]          // stage 7
+    [InlineData("""{"v":1,"items":{"Lemon":{"place":"Hidden","state":327681}}}""")]     // pulled from 5
+    [InlineData("""{"v":1,"items":{"Lemon":{"place":"Hidden","state":8193}}}""")]       // an unknown flag bit
     public void RefusesMalformedItems(string json)
     {
         var e = Assert.Throws<SavelessFormatException>(() => SavelessState.DecodeItems(JToken.Parse(json)));
         Assert.False(e.UnknownVersion);
+    }
+
+    private const string MailFields = "\"mail\":{\"visible\":true,\"pending\":true,\"dest\":5,\"room_flags\":0}";
+
+    [Fact]
+    public void ReadsMailFields()
+    {
+        StoredItem lemon = SavelessState.DecodeItems(JToken.Parse("""{"v":1,"items":{"Lemon":{"place":"Mail","state":514,"""
+            + MailFields + "}}}"))["Lemon"];
+        Assert.Equal(new StoredMail(Visible: true, Pending: true, DestRoomFlags: 5, RoomFlags: 0), lemon.Mail);
+    }
+
+    [Theory]
+    [InlineData("""{"v":1,"items":{"Lemon":{"place":"Mail","state":514}}}""")]
+    [InlineData("""{"v":1,"items":{"Lemon":{"place":"Hidden","state":1,"mail":{"visible":true,"pending":true,"dest":5,"room_flags":0}}}}""")]
+    [InlineData("""{"v":1,"items":{"Lemon":{"place":"Mail","state":514,"mail":{"visible":1,"pending":true,"dest":5,"room_flags":0}}}}""")]
+    [InlineData("""{"v":1,"items":{"Lemon":{"place":"Mail","state":514,"mail":{"visible":true,"dest":5,"room_flags":0}}}}""")]
+    [InlineData("""{"v":1,"items":{"Lemon":{"place":"Mail","state":514,"mail":{"visible":true,"pending":true,"dest":-1,"room_flags":0}}}}""")]
+    [InlineData("""{"v":1,"items":{"Lemon":{"place":"Mail","state":514,"mail":{"visible":true,"pending":true,"dest":5,"room_flags":4294967296}}}}""")]
+    [InlineData("""{"v":1,"items":{"Lemon":{"place":"Mail","state":514,"mail":[]}}}""")]
+    public void RefusesMalformedMailFields(string json) =>
+        Assert.Throws<SavelessFormatException>(() => SavelessState.DecodeItems(JToken.Parse(json)));
+
+    [Fact]
+    public void RefusesToEncodeMailFieldsWithTheWrongPlace()
+    {
+        var mail = new StoredMail(true, false, 0, 1);
+        Assert.Throws<ArgumentException>(() => SavelessState.EncodeItems(new Dictionary<string, StoredItem> { ["Lemon"] = new(ItemPlace.Mail, Delivered) }));
+        Assert.Throws<ArgumentException>(() => SavelessState.EncodeItems(new Dictionary<string, StoredItem> { ["Lemon"] = new(ItemPlace.Inventory, Delivered, mail) }));
     }
 
     [Theory]
@@ -183,10 +228,15 @@ public class SavelessStateTests
         Assert.Throws<SavelessFormatException>(() => SavelessState.DecodeMeta(JToken.Parse(json)));
 
     [Theory]
-    [InlineData("""{"v":1,"room":2,"node":6}""")]
-    [InlineData("""{"v":1,"room":-2,"node":6,"view":3}""")]
-    [InlineData("""{"v":1,"room":2,"node":6,"view":2147483648}""")]
-    [InlineData("""{"v":1,"room":2,"node":null,"view":3}""")]
+    [InlineData("""{"v":1,"room":2,"node":6,"floor":1,"elevator":0,"room_on_floor":0,"sublevel":1,"well":0,"location_code":838001}""")]
+    [InlineData("""{"v":1,"room":-2,"node":6,"view":3,"floor":1,"elevator":0,"room_on_floor":0,"sublevel":1,"well":0,"location_code":838001}""")]
+    [InlineData("""{"v":1,"room":2,"node":6,"view":2147483648,"floor":1,"elevator":0,"room_on_floor":0,"sublevel":1,"well":0,"location_code":838001}""")]
+    [InlineData("""{"v":1,"room":2,"node":null,"view":3,"floor":1,"elevator":0,"room_on_floor":0,"sublevel":1,"well":0,"location_code":838001}""")]
+    [InlineData("""{"v":1,"room":2,"node":6,"view":3}""")]
+    [InlineData("""{"v":1,"room":2,"node":6,"view":3,"floor":-1,"elevator":0,"room_on_floor":0,"sublevel":1,"well":0,"location_code":838001}""")]
+    [InlineData("""{"v":1,"room":2,"node":6,"view":3,"floor":1,"elevator":0,"room_on_floor":0,"sublevel":1,"well":0,"location_code":4294967296}""")]
+    [InlineData("""{"v":1,"room":2,"node":6,"view":3,"floor":1,"elevator":0,"room_on_floor":0,"sublevel":1,"well":0,"location_code":838001,"second_class_exit":5}""")]
+    [InlineData("""{"v":1,"room":2,"node":6,"view":3,"floor":1,"elevator":0,"room_on_floor":0,"sublevel":1,"well":0,"location_code":838001,"first_class_exit":null}""")]
     public void RefusesMalformedPositions(string json) =>
         Assert.Throws<SavelessFormatException>(() => SavelessState.DecodePosition(JToken.Parse(json)));
 }

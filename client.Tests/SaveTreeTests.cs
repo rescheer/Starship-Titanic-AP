@@ -14,9 +14,10 @@ public class SaveTreeTests
     internal static string Block(string className, string name, string fields = "") =>
         $"\n{{\n\t\"{className}\" \n{fields}\t0 \n\t\"{name}\" \n\t0 \n\t0 \n\t0 \n}}\n";
 
-    /// <summary>The fields <c>CGameObject::save</c> writes, with a movie clip list holding one entry.</summary>
+    /// <summary>The fields <c>CGameObject::save</c> writes (its version, an empty movie range list, the frame and cursor,
+    /// then a movie clip list holding one entry), as in a real save.</summary>
     internal static string GameObjectFields(int unused4, int visible) =>
-        "\t7 \n\t\"L\" \n\t0 \n\t\t0 \n\t\t0 \n\t\t\"L\" \n\t\t1 \n\n\t\t{\n\t\t\t\"CMovieClip\" \n\t\t\t\"clip \\} \\\"x\\\"\" \n\t\t}\n" +
+        "\t7 \n\t0 \n\t\"L\" \n\t0 \n\t\t0 \n\t\t0 \n\t\t0 \n\t\t\"L\" \n\t\t1 \n\n\t\t{\n\t\t\t\"CMovieClip\" \n\t\t\t\"clip \\} \\\"x\\\"\" \n\t\t}\n" +
         "\t\t0 \n\t\t1 \n\t\t\"z\\{.avi\" \n\t\t0 0 \n\t\t15 15 \n\t\t0.000000 \n\t\t0.000000 \n\t\t12345.000000 \n" +
         $"\t\t240 \n\t\t240 \n\t\t255 \n\t\t{unused4} \n\t\t{visible} \n\t\t0 \n\t\t0 \n\t\t0 \n" +
         "\t1 \n\t\"Resource Key...\" \n\t\"\" \n\t0 \n\t\t0 \n";
@@ -89,6 +90,71 @@ public class SaveTreeTests
         Assert.Equal(true, reread.Find("Lemon").Visible);
         Assert.Equal(["\t\t5 ", "\t\t0 "], ChangedLines(Text, written).Select(c => c.Before));
         Assert.Equal(["\t\t-1234567 ", "\t\t1 "], ChangedLines(Text, written).Select(c => c.After));
+    }
+
+    [Fact]
+    public void ReadsAndWritesMailFields()
+    {
+        SaveTree tree = SaveTree.Parse(Text);
+        SaveObject key = tree.Find("Key");
+        Assert.Equal(false, key.IsPendingMail);
+        Assert.Equal(0u, key.DestRoomFlags);
+        Assert.Equal(0u, key.RoomFlags);
+
+        key.IsPendingMail = true;
+        key.DestRoomFlags = 0x80000001;
+        key.RoomFlags = 838001;
+        string written = tree.Write();
+
+        // The game writes the flags with %d, so a high bit reads back as a negative number in the file.
+        Assert.Equal(["\t\t1 ", "\t\t-2147483647 ", "\t\t838001 "], ChangedLines(Text, written).Select(c => c.After));
+        SaveObject reread = SaveTree.Parse(written).Find("Key");
+        Assert.Equal(true, reread.IsPendingMail);
+        Assert.Equal(0x80000001u, reread.DestRoomFlags);
+        Assert.Equal(838001u, reread.RoomFlags);
+        Assert.Null(tree.Find("Room1").RoomFlags);
+    }
+
+    [Fact]
+    public void ReadsAndWritesOwnFields()
+    {
+        // A class's own fields come before CGameObject::save's: Leaver saves a version, a destination and a number.
+        string text = Text.Replace(Block("CFruit", "Lemon", GameObjectFields(0, 0)),
+            Block("CExitStateRoom", "Leaver", "\t1 \n\t\"0\" \n\t-5 \n" + GameObjectFields(0, 0)));
+        SaveTree tree = SaveTree.Parse(text);
+        SaveObject leaver = tree.Find("Leaver");
+
+        Assert.Equal(-5, leaver.GetOwnNumber(1));
+        Assert.Equal("0", leaver.GetOwnString(2));
+        Assert.Equal(1, leaver.GetOwnNumber(3));
+
+        leaver.SetOwnString(2, "2ndClassLobby.Node 5.S {\"quoted\"}");
+        leaver.SetOwnNumber(1, 20);
+        string written = tree.Write();
+
+        Assert.Equal(["\t\"2ndClassLobby.Node 5.S \\{\\\"quoted\\\"\\}\" ", "\t20 "], ChangedLines(text, written).Select(c => c.After));
+        SaveObject reread = SaveTree.Parse(written).Find("Leaver");
+        Assert.Equal("2ndClassLobby.Node 5.S {\"quoted\"}", reread.GetOwnString(2));
+        Assert.Equal(20, reread.GetOwnNumber(1));
+    }
+
+    [Fact]
+    public void RefusesOwnFieldsOfTheWrongKind()
+    {
+        string text = Text.Replace(Block("CFruit", "Lemon", GameObjectFields(0, 0)),
+            Block("CExitStateRoom", "Leaver", "\t1 \n\t\"0\" \n" + GameObjectFields(0, 0)));
+        SaveTree tree = SaveTree.Parse(text);
+        SaveObject leaver = tree.Find("Leaver");
+
+        Assert.Throws<InvalidOperationException>(() => tree.Find("Room1").GetOwnNumber(1));
+        Assert.Throws<InvalidOperationException>(() => leaver.GetOwnNumber(1));
+        Assert.Throws<InvalidOperationException>(() => leaver.GetOwnString(2));
+        Assert.Throws<InvalidOperationException>(() => leaver.SetOwnNumber(1, 5));
+        Assert.Throws<ArgumentOutOfRangeException>(() => leaver.GetOwnNumber(0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => leaver.GetOwnNumber(3));
+        // Key has no fields of its own.
+        Assert.Throws<ArgumentOutOfRangeException>(() => tree.Find("Key").GetOwnNumber(1));
+        Assert.Equal(text, tree.Write());
     }
 
     [Fact]

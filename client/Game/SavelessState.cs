@@ -13,15 +13,37 @@ internal enum ItemPlace
 }
 
 /// <summary>One tracked item as stored: its place, and its <see cref="ItemPersistedState"/>, which the rebuild writes
-/// to the item's <c>_unused4</c>.</summary>
-internal readonly record struct StoredItem(ItemPlace Place, ItemPersistedState State)
+/// to the item's <c>_unused4</c>. <paramref name="Mail"/> is set for an item in the mail, and only then.</summary>
+internal readonly record struct StoredItem(ItemPlace Place, ItemPersistedState State, StoredMail? Mail = null)
 {
     /// <summary>An item still where newgame.st has it, with nothing recorded. Items like this aren't stored.</summary>
     public static readonly StoredItem Untouched = new(ItemPlace.Home, ItemPersistedState.None);
 }
 
-/// <summary>The player's location, as <c>CGameLocation::save</c> writes it.</summary>
-internal readonly record struct StoredPosition(int Room, int Node, int View);
+/// <summary>An item's mail fields. Mail waiting at a station has <see cref="Pending"/> off and the station's code in
+/// <see cref="RoomFlags"/>, which is how the client delivers. Mail the player sends is pending, with its destination
+/// in <see cref="DestRoomFlags"/> (<c>CMailMan::setMailDest</c>). <see cref="Visible"/> differs between mail items, so
+/// it's kept too.</summary>
+internal readonly record struct StoredMail(bool Visible, bool Pending, uint DestRoomFlags, uint RoomFlags);
+
+/// <summary>The player's location: the room, node and view <c>CGameLocation::save</c> writes, and where the PET's
+/// rooms area (<c>CPetRooms</c>) puts the player: the floor, elevator, room on the floor, sublevel and well, and the
+/// current location's room code. Without those, the 2nd class lobby has no elevator or floor.
+///
+/// The exits are the way out of a stateroom, set as the player walks in: <c>SecClassRoomLeaver</c>'s destination
+/// in second class, and <c>g_vm->_stateRoomExitView</c> in first. Null leaves the base save's.</summary>
+internal readonly record struct StoredPosition(
+    int Room,
+    int Node,
+    int View,
+    int Floor,
+    int Elevator,
+    int RoomOnFloor,
+    int Sublevel,
+    int WellEntry,
+    uint LocationCode,
+    string? SecondClassExit = null,
+    string? FirstClassExit = null);
 
 /// <summary>The bookkeeping that goes with the stored state.</summary>
 /// <param name="Generation">Goes up by one with each write. A client that finds a higher number stored than its own
@@ -73,19 +95,34 @@ internal static class SavelessState
     }
 
     // Items: {"v": 1, "items": {"Lemon": {"place": "Inventory", "state": 259}, ...}}, sorted by name, leaving out
-    // items still at home with nothing recorded.
+    // items still at home with nothing recorded. A mail item adds
+    // "mail": {"visible": true, "pending": false, "dest": 0, "room_flags": 838001}.
+    /// <summary>Throws ArgumentException for a mail item without its mail fields, or another item with them.</summary>
     public static JObject EncodeItems(IReadOnlyDictionary<string, StoredItem> items)
     {
         var encoded = new JObject();
         foreach ((string name, StoredItem item) in items.OrderBy(i => i.Key, StringComparer.Ordinal))
         {
+            if ((item.Place == ItemPlace.Mail) != (item.Mail is not null))
+                throw new ArgumentException($"{name}: mail fields go with the Mail place, and only with it", nameof(items));
             if (item == StoredItem.Untouched)
                 continue;
-            encoded[name] = new JObject
+            var entry = new JObject
             {
                 ["place"] = item.Place.ToString(),
                 ["state"] = item.State.Encode(),
             };
+            if (item.Mail is StoredMail mail)
+            {
+                entry["mail"] = new JObject
+                {
+                    ["visible"] = mail.Visible,
+                    ["pending"] = mail.Pending,
+                    ["dest"] = mail.DestRoomFlags,
+                    ["room_flags"] = mail.RoomFlags,
+                };
+            }
+            encoded[name] = entry;
         }
         return new JObject { [VersionField] = FormatVersion, ["items"] = encoded };
     }
@@ -114,28 +151,60 @@ internal static class SavelessState
             ItemPersistedState state = ItemPersistedState.Decode(raw);
             if (state.Encode() != raw || !Enum.IsDefined(state.Stage) || !Enum.IsDefined(state.PulledFrom))
                 throw new SavelessFormatException(ItemsKey, $"{name}'s state {raw} isn't one this client knows");
-            items[name] = new StoredItem(place, state);
+            StoredMail? mail = null;
+            if (place == ItemPlace.Mail)
+            {
+                if (e["mail"] is not JObject m)
+                    throw new SavelessFormatException(ItemsKey, $"{name} is in the mail without its mail fields");
+                mail = new StoredMail(
+                    ReadBool(ItemsKey, m, "visible", name),
+                    ReadBool(ItemsKey, m, "pending", name),
+                    (uint)ReadLong(ItemsKey, m, "dest", min: 0, max: uint.MaxValue, what: name),
+                    (uint)ReadLong(ItemsKey, m, "room_flags", min: 0, max: uint.MaxValue, what: name));
+            }
+            else if (e["mail"] is not null)
+                throw new SavelessFormatException(ItemsKey, $"{name} has mail fields but isn't in the mail");
+            items[name] = new StoredItem(place, state, mail);
         }
         return items;
     }
 
-    // Position: {"v": 1, "room": 2, "node": 6, "view": 3}
-    public static JObject EncodePosition(StoredPosition position) => new()
+    // Position: {"v": 1, "room": 6, "node": 1, "view": 2, "floor": 20, "elevator": 1, "room_on_floor": 3,
+    // "sublevel": 1, "well": 1, "location_code": 188418, "second_class_exit": "2ndClassLobby.Node 5.S"}, with each
+    // exit left out when it's null.
+    public static JObject EncodePosition(StoredPosition position)
     {
-        [VersionField] = FormatVersion,
-        ["room"] = position.Room,
-        ["node"] = position.Node,
-        ["view"] = position.View,
-    };
+        var o = new JObject
+        {
+            [VersionField] = FormatVersion,
+            ["room"] = position.Room,
+            ["node"] = position.Node,
+            ["view"] = position.View,
+            ["floor"] = position.Floor,
+            ["elevator"] = position.Elevator,
+            ["room_on_floor"] = position.RoomOnFloor,
+            ["sublevel"] = position.Sublevel,
+            ["well"] = position.WellEntry,
+            ["location_code"] = position.LocationCode,
+        };
+        if (position.SecondClassExit is string second)
+            o["second_class_exit"] = second;
+        if (position.FirstClassExit is string first)
+            o["first_class_exit"] = first;
+        return o;
+    }
 
     public static StoredPosition? DecodePosition(JToken? value)
     {
         if (Open(PositionKey, value) is not JObject o)
             return null;
+        int Number(string field) => (int)ReadLong(PositionKey, o, field, min: 0, max: int.MaxValue);
         return new StoredPosition(
-            (int)ReadLong(PositionKey, o, "room", min: 0, max: int.MaxValue),
-            (int)ReadLong(PositionKey, o, "node", min: 0, max: int.MaxValue),
-            (int)ReadLong(PositionKey, o, "view", min: 0, max: int.MaxValue));
+            Number("room"), Number("node"), Number("view"),
+            Number("floor"), Number("elevator"), Number("room_on_floor"), Number("sublevel"), Number("well"),
+            (uint)ReadLong(PositionKey, o, "location_code", min: 0, max: uint.MaxValue),
+            ReadOptionalString(PositionKey, o, "second_class_exit"),
+            ReadOptionalString(PositionKey, o, "first_class_exit"));
     }
 
     /// <summary>Null for a key that isn't stored. Otherwise the value as an object, once its version is known.</summary>
@@ -163,6 +232,18 @@ internal static class SavelessState
             throw new SavelessFormatException(key, $"{where} is out of range ({token})");
         return value;
     }
+
+    private static string? ReadOptionalString(string key, JObject o, string field) => o[field] switch
+    {
+        null => null,
+        JValue { Type: JTokenType.String } token => (string?)token,
+        _ => throw new SavelessFormatException(key, $"{field} is not a string"),
+    };
+
+    private static bool ReadBool(string key, JObject o, string field, string what) =>
+        o[field] is JValue { Type: JTokenType.Boolean } token
+            ? (bool)token
+            : throw new SavelessFormatException(key, $"{what}'s {field} is missing or not true or false");
 
     /// <summary>An integer that fits a long. Parsed JSON holds longs, values built in code may hold ints, and
     /// Newtonsoft reads integers beyond a long as BigInteger.</summary>
