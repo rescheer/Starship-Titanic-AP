@@ -12,6 +12,10 @@ public static class GameOffsets
     // From CProjectItem::loadGame, which sets it to -1: mov dword [g_vm + 0x190], -1.
     public const long LoadSaveSlot = 0x190;
 
+    // TitanicEngine::_stateRoomExitView, relative to step1 (g_vm): a CString, the view a first-class stateroom's door
+    // leads back to (CEnterExitFirstClassState saves and loads it). The field just before _loadSaveSlot.
+    public const long StateRoomExitView = 0x168;
+
     // CMainGameWindow::_pendingLoadSlot, relative to step2 (the window)
     public const long PendingLoadSlot = 0x10;
 
@@ -502,6 +506,10 @@ public static class GameOffsets
     // page's own glyph (+0x120), which only refreshes on a room change while that page is open.
     public const long PetControlRoomsRoomNum = 0x1268;
     public const long PetControlRoomsSublevel = 0x126C;
+
+    // CPetRooms::_wellEntry (PetRoomsOffset + 0x280), the next field: which of the Well's three entries the player
+    // last used (1-3).
+    public const long PetControlRoomsWellEntry = 0x1270;
 
     // CExitPellerator::_statics (titanic/moves/exit_pellerator.h) - a STATIC `CExitPelleratorStatics *`, so a
     // module-relative global holding a pointer. _v2 is the stop the Pellerator is at (0 Promenade, 1 Music Room

@@ -24,6 +24,7 @@ internal sealed class RebuildLoader
 
     private readonly SessionContext _ctx;
     private readonly ClassSync _classSync;
+    private readonly SavelessSync _saveless;
 
     /// <summary>Whether the new-game check has run for this tree.</summary>
     private bool _newGameDecided;
@@ -47,11 +48,15 @@ internal sealed class RebuildLoader
     /// it didn't.</summary>
     public string? LastFailure { get; private set; }
 
-    public RebuildLoader(SessionContext ctx, ClassSync classSync)
+    public RebuildLoader(SessionContext ctx, ClassSync classSync, SavelessSync saveless)
     {
         _ctx = ctx;
         _classSync = classSync;
+        _saveless = saveless;
     }
+
+    /// <summary>Whether the game has been asked to load a rebuild, so the next tree it builds is one.</summary>
+    public bool IsLoadRequested => _loadRequested;
 
     /// <summary>Forgets everything tied to the current game tree. Call when the tree is rebuilt (save load) or the
     /// client detaches. A read still in flight is dropped, as its result was meant for the old tree. A failure is kept
@@ -283,11 +288,14 @@ internal sealed class RebuildLoader
                 _reloadRequested = true; // try again once the game accepts a load
                 return false;
         }
+        var target = new CaptureTarget(slot.Seed, slot.Slot, seedTag, stored.Meta?.Generation ?? 0);
         if (trigger != Trigger.Reload && stored.IsEmpty && !IsSkipIntroEnabled(_ctx.Ap.SlotData))
         {
             _ctx.Report.AppendLog(trigger == Trigger.Startup
                 ? "Rebuild: this slot's first game, and Skip Intro is off - leaving the startup screens alone"
                 : "Rebuild: this slot's first game, and Skip Intro is off - playing the intro");
+            if (trigger == Trigger.NewGame)
+                _saveless.StartAfterIntro(target);
             return false;
         }
 
@@ -297,13 +305,13 @@ internal sealed class RebuildLoader
             return false;
         }
 
-        return BuildAndLoad(gameManager, seedTag, new RebuildInput(stored.Items, stored.Position, passengerClass, PriorClass: null),
+        return BuildAndLoad(gameManager, target, new RebuildInput(stored.Items, stored.Position, passengerClass, PriorClass: null),
             stored.IsEmpty);
     }
 
     /// <summary>Writes the rebuild to slot 100 and has the game load it: through the pending-load path while a game
     /// runs, or at startup (<paramref name="gameManager"/> null) through <c>g_vm->_loadSaveSlot</c>.</summary>
-    private bool BuildAndLoad(long? gameManager, long seedTag, RebuildInput input, bool firstGame)
+    private bool BuildAndLoad(long? gameManager, CaptureTarget target, RebuildInput input, bool firstGame)
     {
         GameInstall? install = GameInstall.Find(_ctx.Mem.ProcessId, out string failureReason);
         if (install is null)
@@ -322,7 +330,7 @@ internal sealed class RebuildLoader
                 return false;
             }
 
-            (byte[] save, unknownItems) = SavelessRebuild.Build(newGame, seedTag, input);
+            (byte[] save, unknownItems) = SavelessRebuild.Build(newGame, target.SeedTag, input);
             string savePath = install.SavePath(SaveSlot);
             string tempPath = savePath + ".tmp";
             File.WriteAllBytes(tempPath, save);
@@ -350,6 +358,7 @@ internal sealed class RebuildLoader
         }
 
         _loadRequested = true;
+        _saveless.ExpectRebuild(target);
         string what = firstGame ? "a new game at the Embarkation Lobby" : $"this slot's game ({input.Items.Count} stored items)";
         _ctx.Report.ReportAction(true, gameManager is null ? $"Rebuild: loading {what} at startup" : $"Rebuild: loading {what}");
         return true;

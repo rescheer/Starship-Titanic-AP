@@ -22,6 +22,7 @@ internal sealed partial class ClientSession
         _itemSync.Reset(); // pending unrestores and the eaten Magazine were tracked against the old tree
         _classSync.Reset(); // the load overwrote PassengerClass and the glyphs, along with any spoof on them
         _parrotHuntSync.Reset(); // CarryParrot was rebuilt with the tree
+        _savelessSync.OnTreeReloaded(_rebuildLoader.IsLoadRequested); // before the loader forgets its request
         _rebuildLoader.Reset();
         _movers = null; // scanned from the old tree
         _conversationsAddrShown = false;
@@ -274,6 +275,9 @@ internal sealed partial class ClientSession
         }
 
         _classSync.PollClassUpgradeHook(gameManager.Value);
+
+        // After everything above has had its say on items and class this tick.
+        _savelessSync.Update(gameManager.Value, rnv);
 
         // Waits for the PET, which a blocked assignment under vanilla staterooms is applied to.
         if (RoomAssignHook.IsInstalled && _ctx.InventoryRoom is not null)

@@ -260,6 +260,7 @@ internal sealed partial class ClientSession
         _pendingVanillaRoomAssignmentClass = null;
         _parrotHuntSync.Reset();
         _rebuildLoader.Reset(detaching: true);
+        _savelessSync.Stop("detached");
         _itemSync.ClearTitaniaPartsInHand();
         _saveSeedGuard.Reset();
         GameState.ClearClassNameCache();

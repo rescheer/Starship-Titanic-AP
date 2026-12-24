@@ -21,6 +21,7 @@ internal sealed partial class ClientSession : IDisposable, ISessionReporter
     private readonly ItemSync _itemSync;
     private readonly ParrotHuntSync _parrotHuntSync;
     private readonly RebuildLoader _rebuildLoader;
+    private readonly SavelessSync _savelessSync;
     private readonly ClientCommands _commands;
 
     private readonly SynchronizationContext _uiContext;
@@ -80,7 +81,8 @@ internal sealed partial class ClientSession : IDisposable, ISessionReporter
         _classSync = new ClassSync(_ctx);
         _itemSync = new ItemSync(_ctx, _classSync);
         _parrotHuntSync = new ParrotHuntSync(_ctx);
-        _rebuildLoader = new RebuildLoader(_ctx, _classSync);
+        _savelessSync = new SavelessSync(_ctx, _classSync);
+        _rebuildLoader = new RebuildLoader(_ctx, _classSync, _savelessSync);
         _commands = new ClientCommands(_ctx, _saveSeedGuard, _itemSync, _rebuildLoader);
 
         _timer.Tick += (_, _) => OnTick();
@@ -204,6 +206,7 @@ internal sealed partial class ClientSession : IDisposable, ISessionReporter
     /// or the running game belongs to another seed or slot.</summary>
     internal string? SyncBanner =>
         _rebuildLoader.LastFailure is not null ? "Couldn't sync the game to this slot (see the log)"
+        : _savelessSync.Problem is not null ? "This game stopped saving to the slot (see the log)"
         : Options.EnforceSaveSeedGuard && _saveSeedGuard.State == SaveSeedGuardState.Blocked
             ? "This game belongs to another seed or slot. AP sync is paused"
         : null;

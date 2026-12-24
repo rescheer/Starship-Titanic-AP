@@ -1,0 +1,408 @@
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+
+namespace StarshipTitanicAp;
+
+/// <summary>The slot a rebuilt game belongs to, and the stored generation it was built from.</summary>
+internal readonly record struct CaptureTarget(string Seed, string Slot, long SeedTag, long Generation);
+
+/// <summary>Captures the running game's state into the slot's data storage keys (<see cref="SavelessState"/>), so the
+/// next rebuild comes back to it. Only a game the client built for the slot is captured: one loaded from
+/// <see cref="RebuildLoader"/>'s slot 100, or, for a slot's first game with Skip Intro off, the new game once its intro
+/// reaches the Embarkation Lobby. Any other game would overwrite the slot's state with something unrelated.
+///
+/// A capture is taken when an item or check-in changes (polled), when the room changes, and on a timer, then written
+/// once things have settled for a moment. Only keys whose value changed are sent, with the meta key and its next
+/// generation. Each write reads the meta key first: if another client has written since, this one stops writing.
+/// While disconnected, the latest capture waits and is written on reconnecting to the same slot.</summary>
+internal sealed class SavelessSync
+{
+    private const int ItemPollTicks = 2 * ClientSession.InventoryIntervalTicks; // 2s
+    private const int BackstopTicks = 30 * 20;      // 30s: catches a view change within a room
+    private const int DebounceTicks = 20;           // 1s with no new change
+    private const int MaxDelayTicks = 5 * 20;       // 5s from the first change, however busy
+    private const int MinWriteGapTicks = 2 * 20;    // 2s between writes
+    // The Embarkation Lobby, and its version before the opening credits, where the game first allows saving.
+    private const int EmbarkationLobby = 2;
+    private const int MoonEmbarkationLobby = 5;
+    private const string SecondClassStateroom = "secClassState";
+    private const string SecondClassLeaver = "SecClassRoomLeaver";
+
+    private readonly SessionContext _ctx;
+    private readonly ClassSync _classSync;
+
+    /// <summary>The rebuild <see cref="RebuildLoader"/> asked the game to load, until the tree is rebuilt.</summary>
+    private CaptureTarget? _expected;
+
+    /// <summary>The slot this game is captured for, or null when it isn't a game to capture.</summary>
+    private CaptureTarget? _target;
+
+    /// <summary>The project the target belongs to. Null straight after a rebuild loads, until the next tick sees its
+    /// project.</summary>
+    private long? _boundProject;
+
+    /// <summary>A first game with Skip Intro off, its intro not yet over.</summary>
+    private bool _waitingForLobby;
+
+    /// <summary>The stored generation as this client last read or wrote it.</summary>
+    private long _generation;
+
+    /// <summary>The values last sent, as compact JSON, by key.</summary>
+    private readonly Dictionary<string, string> _written = new(StringComparer.Ordinal);
+
+    private int? _dirtySince;
+    private int _lastDirty;
+    private string? _dirtyCause;
+    private int _lastWrite = int.MinValue / 2;
+    private int _lastItemPoll;
+    private int _lastBackstop;
+    private int? _lastRoom;
+    private bool _holdReported;
+
+    /// <summary>The meta read before a write, and the values it's for.</summary>
+    private Task<Dictionary<string, JToken?>?>? _metaRead;
+    private Dictionary<string, JObject>? _writeValues;
+    private string? _writeCause;
+
+    private long? _leaverAddr;
+
+    public SavelessSync(SessionContext ctx, ClassSync classSync)
+    {
+        _ctx = ctx;
+        _classSync = classSync;
+    }
+
+    /// <summary>Why capture stopped for good on this game, for the banner. Null while it's fine.</summary>
+    public string? Problem { get; private set; }
+
+    /// <summary>Whether this game is being captured (or will be, once its intro ends).</summary>
+    public bool IsCapturing => _target is not null;
+
+    /// <summary>Called by <see cref="RebuildLoader"/> when it asks the game to load a rebuild.</summary>
+    public void ExpectRebuild(CaptureTarget target) => _expected = target;
+
+    /// <summary>Called by <see cref="RebuildLoader"/> for a slot's first game with Skip Intro off: the running game is
+    /// captured from the moment the intro reaches the Embarkation Lobby.</summary>
+    public void StartAfterIntro(CaptureTarget target)
+    {
+        Start(target, _ctx.Project);
+        _waitingForLobby = true;
+        _ctx.Report.AppendLog("Saveless: capture starts once the intro reaches the Embarkation Lobby");
+    }
+
+    /// <summary>The game rebuilt its tree, or the client saw a new project. <paramref name="rebuildLoaded"/>: whether
+    /// <see cref="RebuildLoader"/> had asked for a load, so this tree is the rebuild.</summary>
+    public void OnTreeReloaded(bool rebuildLoaded)
+    {
+        _leaverAddr = null;
+        _lastRoom = null;
+        if (rebuildLoaded && _expected is { } expected)
+        {
+            _expected = null;
+            Start(expected, project: null);
+            _ctx.Report.AppendLog($"Saveless: capturing this game for slot {expected.Slot} (stored generation {expected.Generation})");
+            return;
+        }
+        _expected = null;
+
+        // The project-change pass on the tick after the rebuild loaded.
+        if (_target is not null && _boundProject is null)
+            return;
+        Stop(_target is null ? null : "the game loaded something else");
+    }
+
+    /// <summary>Stops capturing, as on detaching.</summary>
+    public void Stop(string? why = null)
+    {
+        if (_target is not null && why is not null)
+            _ctx.Report.AppendLog($"Saveless: stopped capturing ({why})");
+        _target = null;
+        _expected = null;
+        _boundProject = null;
+        _waitingForLobby = false;
+        _metaRead = null;
+        _writeValues = null;
+        _dirtySince = null;
+        _dirtyCause = null;
+        _written.Clear();
+        _leaverAddr = null;
+        _lastRoom = null;
+        Problem = null;
+    }
+
+    private void Start(CaptureTarget target, long? project)
+    {
+        Stop();
+        _target = target;
+        _boundProject = project;
+        _generation = target.Generation;
+        _lastItemPoll = _ctx.TickCount;
+        _lastBackstop = _ctx.TickCount;
+    }
+
+    /// <summary>Runs each tick once the save/seed guard is Ok.</summary>
+    public void Update(long gameManager, RoomNodeView? rnv)
+    {
+        if (_target is not { } target || Problem is not null || _ctx.Project is not { } project)
+            return;
+        if (_boundProject is null)
+            _boundProject = project;
+        else if (_boundProject != project)
+        {
+            Stop("the game's tree changed");
+            return;
+        }
+
+        if (_metaRead is not null)
+        {
+            if (_metaRead.IsCompleted)
+                FinishWrite(target);
+            return;
+        }
+
+        if (!IsSafeToRead(gameManager) || rnv is not { } here)
+            return;
+
+        if (_waitingForLobby)
+        {
+            if (here.Room is not (EmbarkationLobby or MoonEmbarkationLobby)
+                || GameState.ReadPetActive(_ctx.Mem, gameManager) != true)
+                return;
+            _waitingForLobby = false;
+            _ctx.Report.AppendLog("Saveless: the intro reached the Embarkation Lobby - capturing this game");
+        }
+
+        if (_written.Count == 0 && _dirtyCause is null)
+            MarkDirty("capture started");
+        if (here.Room != _lastRoom)
+        {
+            if (_lastRoom is not null)
+                MarkDirty("room change");
+            _lastRoom = here.Room;
+        }
+        if (_ctx.TickCount - _lastItemPoll >= ItemPollTicks)
+        {
+            _lastItemPoll = _ctx.TickCount;
+            if (CaptureItems() is { } items && Changed(SavelessState.ItemsKey, SavelessState.EncodeItems(items)))
+                MarkDirty("items");
+            if (CaptureClass(gameManager) is { } stored && Changed(SavelessState.ClassKey, SavelessState.EncodeClass(stored)))
+                MarkDirty("check-in");
+        }
+        if (_ctx.TickCount - _lastBackstop >= BackstopTicks)
+        {
+            _lastBackstop = _ctx.TickCount;
+            MarkDirty("timer");
+        }
+
+        if (_dirtySince is not { } since
+            || (_ctx.TickCount - _lastDirty < DebounceTicks && _ctx.TickCount - since < MaxDelayTicks)
+            || _ctx.TickCount - _lastWrite < MinWriteGapTicks)
+            return;
+
+        if (_ctx.Ap.SeedName != target.Seed || _ctx.Ap.SlotName != target.Slot)
+        {
+            if (!_holdReported)
+            {
+                _holdReported = true;
+                _ctx.Report.AppendLog(_ctx.Ap.SeedName is null
+                    ? "Saveless: not connected - holding the game's state until the client reconnects"
+                    : "Saveless: connected to another slot - holding this game's state for its own slot");
+            }
+            return;
+        }
+        _holdReported = false;
+
+        Dictionary<string, JObject> changed = CaptureChanged(gameManager, here);
+        string cause = _dirtyCause ?? "timer";
+        _dirtySince = null;
+        _dirtyCause = null;
+        if (changed.Count == 0)
+            return;
+
+        _writeValues = changed;
+        _writeCause = cause;
+        _metaRead = _ctx.Ap.ReadSlotStorageAsync([SavelessState.MetaKey]);
+    }
+
+    /// <summary>The game is running its loop in interactive mode, so the tree isn't mid-change for a cutscene or a
+    /// load, and the PET and mail man are known.</summary>
+    private bool IsSafeToRead(long gameManager) =>
+        _ctx.InventoryRoom is not null && _ctx.MailManRoom is not null
+        && GameThreadHook.IsPumping(_ctx.Mem)
+        && _ctx.Mem.ReadInt32(gameManager + GameOffsets.GameMode) == GameOffsets.GameModeInteractive;
+
+    private void MarkDirty(string cause)
+    {
+        _dirtySince ??= _ctx.TickCount;
+        _lastDirty = _ctx.TickCount;
+        _dirtyCause = _dirtyCause is null ? cause : _dirtyCause.Contains(cause) ? _dirtyCause : $"{_dirtyCause}, {cause}";
+    }
+
+    private bool Changed(string key, JObject value) =>
+        !_written.TryGetValue(key, out string? last) || last != value.ToString(Formatting.None);
+
+    /// <summary>Every key whose captured value differs from what was last written. A part that can't be read now is
+    /// left out, keeping what's stored.</summary>
+    private Dictionary<string, JObject> CaptureChanged(long gameManager, RoomNodeView here)
+    {
+        var values = new Dictionary<string, JObject>(StringComparer.Ordinal);
+        if (CaptureItems() is { } items)
+            values[SavelessState.ItemsKey] = SavelessState.EncodeItems(items);
+        if (CapturePosition(here) is { } position)
+            values[SavelessState.PositionKey] = SavelessState.EncodePosition(position);
+        if (CaptureClass(gameManager) is { } stored)
+            values[SavelessState.ClassKey] = SavelessState.EncodeClass(stored);
+        return values.Where(v => Changed(v.Key, v.Value)).ToDictionary(v => v.Key, v => v.Value, StringComparer.Ordinal);
+    }
+
+    private void FinishWrite(CaptureTarget target)
+    {
+        Task<Dictionary<string, JToken?>?> read = _metaRead!;
+        Dictionary<string, JObject> values = _writeValues!;
+        string cause = _writeCause ?? "";
+        _metaRead = null;
+        _writeValues = null;
+
+        Dictionary<string, JToken?>? result = read.Status == TaskStatus.RanToCompletion ? read.Result : null;
+        if (result is null || _ctx.Ap.SeedName != target.Seed || _ctx.Ap.SlotName != target.Slot)
+        {
+            // Lost the connection mid-read: try again later with a fresh capture.
+            _ctx.Report.AppendLog("Saveless: couldn't read the stored generation - will try again");
+            MarkDirty(cause);
+            return;
+        }
+
+        SavelessMeta? meta;
+        try
+        {
+            meta = SavelessState.DecodeMeta(result.GetValueOrDefault(SavelessState.MetaKey));
+        }
+        catch (SavelessFormatException ex)
+        {
+            Fail(ex.UnknownVersion ? ex.Message : $"the stored state can't be read ({ex.Message})");
+            return;
+        }
+
+        long stored = meta?.Generation ?? 0;
+        if (meta is { } m && m.SeedTag != target.SeedTag)
+        {
+            Fail("the stored state now belongs to another seed or slot");
+            return;
+        }
+        if (stored != _generation)
+        {
+            Fail($"another game has saved to this slot since (generation {stored}, this game's {_generation})");
+            return;
+        }
+
+        long next = _generation + 1;
+        var send = new Dictionary<string, JToken>(StringComparer.Ordinal);
+        foreach ((string key, JObject value) in values)
+            send[key] = value;
+        send[SavelessState.MetaKey] = SavelessState.EncodeMeta(new SavelessMeta(next, target.SeedTag));
+        if (!_ctx.Ap.WriteSlotStorage(target.Seed, target.Slot, send))
+        {
+            _ctx.Report.AppendLog("Saveless: the write couldn't be sent - will try again");
+            MarkDirty(cause);
+            return;
+        }
+
+        _generation = next;
+        _lastWrite = _ctx.TickCount;
+        int bytes = 0;
+        foreach ((string key, JToken value) in send)
+        {
+            string json = value.ToString(Formatting.None);
+            bytes += json.Length;
+            _written[key] = json;
+        }
+        string keys = string.Join(", ", values.Keys.Select(k => k.Replace("st_saveless_", "")));
+        _ctx.Report.AppendLog($"Saveless: wrote generation {next} ({keys}; {bytes} bytes) - {cause}");
+    }
+
+    private void Fail(string reason)
+    {
+        Problem = reason;
+        string message = $"This game stopped saving to the slot: {reason}. Use /reload to load the slot's latest state.";
+        _ctx.Report.ReportAction(false, message);
+        _ctx.Report.AppendServerLog($"CLIENT: {message}", bold: true);
+        _ctx.ShowPetMessage($"AP: {message}");
+    }
+
+    /// <summary>Every tracked item's stored entry, or null if the tree couldn't be read whole.</summary>
+    private Dictionary<string, StoredItem>? CaptureItems()
+    {
+        if (_ctx.Project is not { } project || _ctx.InventoryRoom is not { } pet || _ctx.MailManRoom is not { } mailMan)
+            return null;
+
+        var byName = new Dictionary<string, CarryItemLocation>(StringComparer.Ordinal);
+        foreach (CarryItemLocation found in GameState.FindAllCarryItems(_ctx.Mem, project))
+            byName.TryAdd(found.Name, found);
+
+        var items = new Dictionary<string, StoredItem>(StringComparer.Ordinal);
+        foreach (ItemDefinition definition in Items.All)
+        {
+            // Every item is in every game; one missing means the walk missed part of the tree.
+            if (!byName.TryGetValue(definition.Name, out CarryItemLocation item))
+                return null;
+
+            LiveItemParent parent = item.ParentAddress == pet ? LiveItemParent.Inventory
+                : item.ParentAddress == mailMan ? LiveItemParent.Mail
+                : item.IsInHiddenRoom ? LiveItemParent.HiddenRoom
+                : LiveItemParent.Elsewhere;
+            ItemPersistedState state = GameActions.ReadItemPersistedState(_ctx.Mem, item.Address);
+            StoredMail mail = parent == LiveItemParent.Mail ? ReadMail(item.Address) : default;
+            StoredItem stored = SavelessCapture.Classify(parent, state, mail);
+            if (stored != StoredItem.Untouched)
+                items[definition.Name] = stored;
+        }
+        return items;
+    }
+
+    private StoredMail ReadMail(long item) => new(
+        GameActions.IsItemVisible(_ctx.Mem, item),
+        _ctx.Mem.ReadBytes(item + GameOffsets.ItemIsPendingMail, 1) is [not 0],
+        unchecked((uint)(_ctx.Mem.ReadInt32(item + GameOffsets.ItemDestRoomFlags) ?? 0)),
+        unchecked((uint)(_ctx.Mem.ReadInt32(item + GameOffsets.ItemRoomFlags) ?? 0)));
+
+    private StoredPosition? CapturePosition(RoomNodeView here)
+    {
+        if (_ctx.InventoryRoom is not { } pet
+            || GameState.ReadCurrentRoomFlags(_ctx.Mem, pet, _ctx.CurrentRoomName) is not { } locationCode
+            || _ctx.Mem.ReadInt32(pet + GameOffsets.PetControlRoomsFloorNum) is not { } floor
+            || _ctx.Mem.ReadInt32(pet + GameOffsets.PetControlRoomsElevatorNum) is not { } elevator
+            || _ctx.Mem.ReadInt32(pet + GameOffsets.PetControlRoomsRoomNum) is not { } roomOnFloor
+            || _ctx.Mem.ReadInt32(pet + GameOffsets.PetControlRoomsSublevel) is not { } sublevel
+            || _ctx.Mem.ReadInt32(pet + GameOffsets.PetControlRoomsWellEntry) is not { } well)
+            return null;
+        if (here.Room < 0 || here.Node < 0 || here.View < 0 || floor < 0 || elevator < 0 || roomOnFloor < 0
+            || sublevel < 0 || well < 0)
+            return null;
+
+        return new StoredPosition(here.Room, here.Node, here.View, floor, elevator, roomOnFloor, sublevel, well,
+            locationCode, ReadSecondClassExit(), ReadFirstClassExit());
+    }
+
+    /// <summary><c>SecClassRoomLeaver</c>'s destination, which walking into a second-class stateroom sets.</summary>
+    private string? ReadSecondClassExit()
+    {
+        if (_leaverAddr is null && _ctx.Project is { } project
+            && GameState.FindRoomByName(_ctx.Mem, project, SecondClassStateroom) is { } room)
+            _leaverAddr = GameState.FindDescendantByName(_ctx.Mem, room, SecondClassLeaver);
+        return _leaverAddr is { } leaver ? ReadView(leaver + GameOffsets.MovePlayerToDestinationOffset) : null;
+    }
+
+    /// <summary><c>g_vm->_stateRoomExitView</c>, the first-class stateroom's way out.</summary>
+    private string? ReadFirstClassExit()
+    {
+        long? vm = _ctx.Mem.ReadInt64(_ctx.Mem.ModuleBase + GameOffsets.Step1);
+        return vm is null or 0 ? null : ReadView(vm.Value + GameOffsets.StateRoomExitView);
+    }
+
+    /// <summary>A "Room.Node N.Dir" view name, or null if the field doesn't hold one.</summary>
+    private string? ReadView(long field) =>
+        GameState.ReadCString(_ctx.Mem, field) is { } view && view.Count(c => c == '.') == 2 ? view : null;
+
+    private StoredClass? CaptureClass(long gameManager) =>
+        _classSync.IsCheckedIn(gameManager) is { } checkedIn ? new StoredClass(checkedIn) : null;
+}
