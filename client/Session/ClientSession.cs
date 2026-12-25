@@ -11,6 +11,7 @@ internal sealed partial class ClientSession : IDisposable, ISessionReporter
     private const int RoomNodeViewIntervalMs = 50;   // ~20Hz
     internal const int InventoryIntervalTicks = 20;  // every 20 * 50ms = 1s
     private const int MailIntervalTicks = 20;        // every 20 * 50ms = 1s
+    private const int AutoAttachIntervalTicks = 20;  // every 20 * 50ms = 1s
 
     private readonly MemoryReader _mem = new();
     private readonly ArchipelagoConnection _apConnection = new();
@@ -23,6 +24,7 @@ internal sealed partial class ClientSession : IDisposable, ISessionReporter
     private readonly RebuildLoader _rebuildLoader;
     private readonly SavelessSync _savelessSync;
     private readonly ClientCommands _commands;
+    private readonly AutoAttach _autoAttach = new(AutoAttachIntervalTicks);
 
     private readonly SynchronizationContext _uiContext;
     private readonly int _uiThreadId;
@@ -54,6 +56,10 @@ internal sealed partial class ClientSession : IDisposable, ISessionReporter
     private bool _currentLocationChecksPending;
 
     private bool _conversationsAddrShown;
+
+    /// <summary>The running game is being captured for no slot and is past the point where connecting would swap it, as last seen
+    /// while not connected (see <see cref="PollPlayingUnconnected"/>).</summary>
+    private bool _playingUnconnected;
 
     /// <summary>A room assignment RoomAssignHook blocked before the seed was known to have vanilla staterooms, held
     /// until the PET is resolved so it can be applied.</summary>
@@ -210,16 +216,19 @@ internal sealed partial class ClientSession : IDisposable, ISessionReporter
     }
 
     /// <summary>The red banner, or null to hide it. The game's saves can't be protected, which only restarting the game
-    /// fixes; or, with the "Load this slot's save data" link, the last rebuild failed, the game isn't being captured, or it
+    /// fixes; or a game is being played without a connection; or, with the "Load this slot's save data" link, the last rebuild failed, the game isn't being captured, or it
     /// belongs to another seed or slot.</summary>
     internal Banner? SyncBanner =>
         _mem.IsAttached && !SaveLoadHook.IsInstalled
             ? Banner.WithHint("Couldn't protect your vanilla saves, so sync is disabled",
                 "Restart the game. Your vanilla saves are safe.")
+        : _playingUnconnected && _apConnection.SeedName is null
+            ? Banner.WithHint("Not connected to AP, so progress in this game won't be kept",
+                "Connect to load your slot's save data.")
         : _rebuildLoader.LastFailure is not null ? Banner.WithSyncLink("Couldn't load this slot's save data. See the log")
         : _savelessSync.Problem is not null ? Banner.WithSyncLink("Save data isn't being stored on the server. See the log")
         : Options.EnforceSaveSeedGuard && _saveSeedGuard.State == SaveSeedGuardState.Blocked
-            ? Banner.WithSyncLink("This save data belongs to another seed or slot. AP sync is paused")
+            ? Banner.WithSyncLink($"{_saveSeedGuard.BlockedSummary}. AP sync is paused")
         : null;
 
     /// <summary>The client's reload button and the banner's link: the same as /reload.</summary>
@@ -263,6 +272,7 @@ internal sealed partial class ClientSession : IDisposable, ISessionReporter
                 _readyToPlayLogged = false;
                 break;
             case ApConnectionState.Connected:
+                _autoAttach.Resume();
                 _sentRoomVisitChecks.Clear();
                 _sentPointOfInterestChecks.Clear();
                 _saveSeedGuard.Reset();

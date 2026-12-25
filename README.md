@@ -13,8 +13,10 @@ Requires [.NET 8.0 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/
 4. In the Archipelago launcher, run the "Generate Template Options" tool to generate a template .yaml file in your Player/Templates folder
 5. Edit a copy of the template .yaml with your preferred editor
 6. Provide the .yaml file to the host of the room, or visit [archipelago.gg](https://archipelago.gg/tutorial/) for details on generating your own multiworld
-7. Start the game and the client. Click Attach in the client if needed (the client will auto-attach if started after the game), then click Connect to AP... and fill out the server info. 
-8. Click connect and play
+7. Start the client, click Connect to AP... and fill out the server info
+8. Start the game. The client attaches to it and loads your slot's save data by itself
+   - If you started the game first, that works too. If you're already past the start of the intro when you connect, click "Load this slot's save data" in the client
+   - While connected, the client attaches to any ScummVM game it finds, and saving and loading are disabled in a game it's attached to. Disconnect and detach before playing without Archipelago
 
 ## Playing the AP
 ### Receiving items

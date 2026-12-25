@@ -46,7 +46,7 @@ public sealed partial class DebugForm : Form
         _session.Ticked += UpdateSaveSeedGuardStatusLabel;
 
         _btnAttach.Click += (_, _) => _session.Attach();
-        _btnDetach.Click += (_, _) => _session.Detach();
+        _btnDetach.Click += (_, _) => _session.DetachByPlayer();
 
         _btnApConnect.Click += (_, _) => DoApConnect();
         _btnApDisconnect.Click += (_, _) => _session.Ap.Disconnect();

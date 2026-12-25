@@ -311,6 +311,15 @@ internal sealed class RebuildLoader
         return true;
     }
 
+    /// <summary>Whether the game is a new one whose intro hasn't started, so connecting would still swap it. Doesn't
+    /// need a connection.</summary>
+    public bool IsIntroUnstarted(long gameManager, RoomNodeView? rnv) =>
+        IsNewGameInHome(gameManager, rnv)
+        && _ctx.Project is { } project
+        && GameState.FindRoomByName(_ctx.Mem, project, HomeRoomName) is { } home
+        && GameState.FindDescendant(_ctx.Mem, home, CdRomTrayName, CdRomTrayClass) is { } tray
+        && GameState.ReadCString(_ctx.Mem, tray + GameOffsets.CdRomTrayInsertedCdOffset) == NoCd;
+
     /// <summary>In Home with the PET off, which only newgame.st has, as the game refuses to save with the PET off.</summary>
     private bool IsNewGameInHome(long gameManager, RoomNodeView? rnv) =>
         rnv?.Room == HomeRoom && GameState.ReadPetActive(_ctx.Mem, gameManager) == false;

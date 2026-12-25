@@ -20,6 +20,8 @@ internal sealed class SaveSeedGuard
     private const int RecheckIntervalTicks = 40; // every 40 * 50ms = 2s, once verified
     private const string ReloadHint = "Type /reload to load this slot's save data.";
 
+    private const string CheckFailedSummary = "Couldn't check which slot this save data belongs to";
+
     private readonly SessionContext _ctx;
     private int _beamBridgeMisses;
     private int _tagMismatches;
@@ -30,6 +32,9 @@ internal sealed class SaveSeedGuard
     }
 
     public SaveSeedGuardState State { get; private set; } = SaveSeedGuardState.Unverified;
+
+    /// <summary>Why the game is blocked, in a few words for the red banner.</summary>
+    public string BlockedSummary { get; private set; } = "";
 
     /// <summary>Forgets any verdict, e.g. after a save load or a new AP connection.</summary>
     public void Reset()
@@ -61,7 +66,8 @@ internal sealed class SaveSeedGuard
             _beamBridgeMisses++;
             if (_beamBridgeMisses > BeamBridgeMissLimit)
             {
-                Block("Save/seed guard: couldn't find the BeamBridge item to check which slot the save data belongs to, so AP sync is paused.");
+                Block("Save/seed guard: couldn't find the BeamBridge item to check which slot the save data belongs to, so AP sync is paused.",
+                    CheckFailedSummary);
             }
             return;
         }
@@ -72,7 +78,7 @@ internal sealed class SaveSeedGuard
 
         if (stored is null)
         {
-            Block("Save/seed guard: couldn't read which slot the save data belongs to, so AP sync is paused.");
+            Block("Save/seed guard: couldn't read which slot the save data belongs to, so AP sync is paused.", CheckFailedSummary);
             return;
         }
 
@@ -88,7 +94,8 @@ internal sealed class SaveSeedGuard
             // Only a game the client built or kept for a slot carries a tag (RebuildLoader tags the one new game it
             // keeps), so an untagged game was started without it.
             _tagMismatches = 0;
-            Block("Save/seed guard: the save data wasn't built by the client, so AP sync is paused.");
+            Block("Save/seed guard: the save data wasn't built by the client, so AP sync is paused.",
+                "This game wasn't started through the client");
             return;
         }
 
@@ -97,12 +104,14 @@ internal sealed class SaveSeedGuard
         if (_tagMismatches < TagMismatchLimit)
             return;
 
-        Block("Save/seed guard: the save data belongs to another seed or slot, so AP sync is paused.");
+        Block("Save/seed guard: the save data belongs to another seed or slot, so AP sync is paused.",
+            "This save data belongs to another seed or slot");
     }
 
     /// <summary>Common landing spot for every way <see cref="Evaluate"/> can end up Blocked.</summary>
-    private void Block(string reason)
+    private void Block(string reason, string summary)
     {
+        BlockedSummary = summary;
         bool alreadyBlocked = State == SaveSeedGuardState.Blocked;
         State = SaveSeedGuardState.Blocked;
         if (alreadyBlocked)

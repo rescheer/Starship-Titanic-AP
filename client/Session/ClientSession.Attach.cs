@@ -10,9 +10,29 @@ internal sealed partial class ClientSession
         "Conversations (CPetConversations)",
     };
 
+    /// <summary>The player's Attach, and the attempt when the client starts.</summary>
     internal void Attach()
     {
+        _autoAttach.Resume();
+        TryAttach(automatic: false);
+    }
+
+    /// <summary>The player's Detach. The client doesn't attach by itself again until the player attaches or
+    /// reconnects.</summary>
+    internal void DetachByPlayer()
+    {
+        _autoAttach.Pause();
+        Detach();
+    }
+
+    /// <summary>An automatic attempt only reports what <see cref="AutoAttach.ShouldReport"/> says to, as it repeats
+    /// about once a second.</summary>
+    private void TryAttach(bool automatic)
+    {
         AttachResult result = _mem.Attach(ProcessName, GameThreadHook.HasOtherClient);
+        if (automatic && !_autoAttach.ShouldReport(result))
+            return;
+
         if (result == AttachResult.Attached)
         {
             AttachStatus = $"Attached (PID {_mem.ProcessId}, base 0x{_mem.ModuleBase:X})";
@@ -36,19 +56,25 @@ internal sealed partial class ClientSession
         {
             AttachStatus = "Not attached: the game already has a client";
             _readyToPlayLogged = false;
-            AppendServerLog("CLIENT: Starship Titanic already has another client attached. Close that client and click Attach. If it crashed, restart the game first.");
+            AppendServerLog("CLIENT: Starship Titanic already has another client attached. Close that client, then click Attach. If it crashed, restart the game first.");
+        }
+        else if (result == AttachResult.NotRunning)
+        {
+            AttachStatus = "Not attached: the game isn't running";
+            _readyToPlayLogged = false;
+            AppendServerLog("CLIENT: Starship Titanic isn't running yet. Once you're connected to Archipelago, the client attaches when the game starts");
         }
         else
         {
-            AttachStatus = $"Could not find/attach to \"{ProcessName}\" - is the game running?";
+            AttachStatus = $"Could not find/attach to \"{ProcessName}\"";
             _readyToPlayLogged = false;
-            AppendServerLog($"CLIENT: Failed to attach to \"{ProcessName}\" - is the game running?");
+            AppendServerLog($"CLIENT: Failed to attach to \"{ProcessName}\". If the game is running as administrator, restart it normally");
         }
 
         AttachChanged?.Invoke();
     }
 
-    internal void Detach()
+    private void Detach()
     {
         UninstallHooks();
 
@@ -280,6 +306,7 @@ internal sealed partial class ClientSession
         _lastPassengerClass = null;
         _lastTitaniaRepaired = null;
         _lastMailItems = null;
+        _playingUnconnected = false;
         _ctx.GameManager = null;
         _ctx.Project = null;
         _ctx.InventoryRoom = null;

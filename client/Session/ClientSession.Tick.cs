@@ -18,6 +18,7 @@ internal sealed partial class ClientSession
         _lastStarlingsPureed = null;
         _lastSeason = null;
         _lastMailItems = null;
+        _playingUnconnected = false;
         _musicConsoleAddr = null;
         _itemSync.Reset(); // pending unrestores and the eaten Magazine were tracked against the old tree
         _classSync.Reset(); // the load overwrote PassengerClass and the glyphs, along with any spoof on them
@@ -62,7 +63,11 @@ internal sealed partial class ClientSession
         PollHints();
 
         if (!_mem.IsAttached)
+        {
+            if (_autoAttach.IsDue(_apConnection.State == ApConnectionState.Connected))
+                TryAttach(automatic: true);
             return;
+        }
 
         if (_mem.HasProcessExited())
         {
@@ -95,6 +100,7 @@ internal sealed partial class ClientSession
             _lastTitaniaRepaired = null;
             _lastStarlingsPureed = null;
             _lastSeason = null;
+            _playingUnconnected = false;
             RoomNodeViewChanged?.Invoke(null, "menu / loading");
             ReportAddress("gameManager", null);
             _rebuildLoader.UpdateStartup(); // the copyright screen or the startup save dialog
@@ -219,6 +225,9 @@ internal sealed partial class ClientSession
             return;
         }
 
+        if (_apConnection.SeedName is null && _ctx.TickCount % InventoryIntervalTicks == 0)
+            PollPlayingUnconnected(gameManager.Value, rnv);
+
         // --- Save/seed guard gate: everything below reads and writes the save on the AP server's behalf
         // (item syncing, location checks, mail delivery, class upgrades).
         _saveSeedGuard.Evaluate();
@@ -337,6 +346,20 @@ internal sealed partial class ClientSession
                 HandleBlockedRoomMove(blocked.FromRoom, blocked.ToRoom);
             }
         }
+    }
+
+    /// <summary>Works out whether the player is playing a game that connecting won't keep. A game being
+    /// captured doesn't count, as its slot carries on with it once connected, and neither does an untouched new game,
+    /// which connecting swaps for the slot's. The seed tag can't tell, as saves from 1.x clients carry one too, but no
+    /// save has the capture marker.</summary>
+    private void PollPlayingUnconnected(long gameManager, RoomNodeView? rnv)
+    {
+        _playingUnconnected = rnv is not null
+            && _ctx.Project is { } project
+            && !_savelessSync.IsCapturing
+            && !_rebuildLoader.IsIntroUnstarted(gameManager, rnv)
+            && SaveSeedTag.FindBeamBridgeAddress(_mem, project) is { } beamBridge
+            && SaveSeedTag.ReadCaptureGeneration(_mem, beamBridge) is null;
     }
 
     /// <summary>Re-resolves _project and the PET control (inventory room), reporting both addresses.</summary>

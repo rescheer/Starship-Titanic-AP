@@ -112,8 +112,8 @@ public sealed class MainForm : Form
             return;
         }
 
-        _session.Detach();
-        AppendServerLog("CLIENT: Detached - room and item locks are off until you attach again", bold: false);
+        _session.DetachByPlayer();
+        AppendServerLog("CLIENT: Detached - room and item locks are off until you attach or connect again", bold: false);
     }
 
     private void DoToggleApConnection()
