@@ -21,11 +21,12 @@ internal static class SavelessCapture
     /// <item>Never handled (stage None): Home, where the rebuild leaves it.</item>
     /// <item>Restored to its home spot for a natural pickup: back where it came from, the way leaving its room would
     /// put it. One pulled from the mail or the hidden room goes to the hidden room, which ItemSync delivers by mail again
-    /// (only granted items are restored). One pulled from an install goes to the inventory, as puzzle state isn't
-    /// rebuilt yet.</item>
+    /// (only granted items are restored). One pulled from an install goes to the hidden room as an installed part, as
+    /// its socket or slot still holds it.</item>
     /// <item>Hidden: the hidden room.</item>
     /// <item>Held at some point (Inventory or Mail) and now placed in the world or used in a puzzle: the inventory, so it
-    /// comes back as clutter rather than being lost, as puzzle state isn't rebuilt yet.</item>
+    /// comes back as clutter rather than being lost. Fuses and Titania's parts aren't here while installed: the game
+    /// parks them in the hidden room.</item>
     /// </list>
     /// <paramref name="mail"/> is the item's mail fields, used only under <see cref="LiveItemParent.Mail"/>.</summary>
     public static StoredItem Classify(LiveItemParent parent, ItemPersistedState state, StoredMail mail)
@@ -46,7 +47,8 @@ internal static class SavelessCapture
             ItemStage.Hidden => new StoredItem(ItemPlace.Hidden, state),
             ItemStage.Restored => state.PulledFrom switch
             {
-                ItemPulledFrom.Inventory or ItemPulledFrom.Installed => InInventory(state),
+                ItemPulledFrom.Inventory => InInventory(state),
+                ItemPulledFrom.Installed => InInventory(state) with { Place = ItemPlace.Hidden },
                 ItemPulledFrom.Mail or ItemPulledFrom.Hidden =>
                     new StoredItem(ItemPlace.Hidden, new ItemPersistedState(ItemStage.Hidden, state.CheckFired, ItemPulledFrom.None)),
                 _ => new StoredItem(ItemPlace.Home, new ItemPersistedState(ItemStage.None, state.CheckFired, ItemPulledFrom.None)),

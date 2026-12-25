@@ -97,4 +97,8 @@ public sealed record ItemDefinition
     /// (e.g. hidden inside a CDropTarget) keeps its authored size, and the PET's dragGlyph centres it on the mouse
     /// with that size, failing checkPoint's pixel test.</summary>
     public (short Width, short Height)? InventoryBoundsSize { get; init; }
+
+    /// <summary>The _visibleFrame this item's PETGainedObjectMsg sets, for the head pieces. The rebuild writes it, as
+    /// an item loaded into the inventory never gets that message. Null if picking it up leaves _visibleFrame alone.</summary>
+    public int? PickedUpVisibleFrame { get; init; }
 }

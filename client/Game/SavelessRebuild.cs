@@ -5,12 +5,16 @@ namespace StarshipTitanicAp;
 /// <param name="Position">Where the player starts. Null keeps the Skip Intro save's, the Embarkation Lobby.</param>
 /// <param name="PriorClass">Null keeps the Skip Intro save's.</param>
 /// <param name="Staterooms">The PET's room glyphs. Null or empty keeps the Skip Intro save's, which has none.</param>
+/// <param name="FuseBox">Null keeps a new game's, less any starting fuse that's stored elsewhere.</param>
+/// <param name="Titania">Null keeps a new game's, with nothing installed.</param>
 internal sealed record RebuildInput(
     IReadOnlyDictionary<string, StoredItem> Items,
     StoredPosition? Position,
     int PassengerClass,
     int? PriorClass,
-    IReadOnlyList<StoredRoomGlyph>? Staterooms = null);
+    IReadOnlyList<StoredRoomGlyph>? Staterooms = null,
+    StoredFuseBox? FuseBox = null,
+    StoredTitania? Titania = null);
 
 /// <summary>Builds the save a connected game runs: the Skip Intro save, with the stored state applied.</summary>
 internal static class SavelessRebuild
@@ -31,6 +35,8 @@ internal static class SavelessRebuild
         if (input.PassengerClass is < 1 or > 4 || input.PriorClass is < 1 or > 4)
             throw new ArgumentOutOfRangeException(nameof(input), $"Class {input.PassengerClass}, prior {input.PriorClass}");
 
+        input = SavelessPuzzleRebuild.Reconcile(input);
+
         // The parents the client's moves use live: CPetControl::addToInventory, CMailMan::addMail and
         // CPetControl::moveToHiddenRoom. Loading rebuilds the PET's glyphs from CPetControl's children
         // (CPetInventory::postLoad), so an item moved here shows in the PET.
@@ -39,6 +45,8 @@ internal static class SavelessRebuild
         SaveObject hidden = tree.Find("HiddenRoom", "CRoomItem");
 
         var unknown = input.Items.Keys.Where(name => !Items.TryGet(name, out _)).Order(StringComparer.Ordinal).ToList();
+
+        var installed = new HashSet<string>(input.Titania?.Slots.Values ?? [], StringComparer.Ordinal);
 
         // In the registry's order, so a rebuild comes out the same whatever order the stored items are in. Moves don't
         // depend on order: each goes to one of the three fixed parents above, never under another item.
@@ -60,7 +68,14 @@ internal static class SavelessRebuild
 
             item.Unused4 = stored.State.Encode();
             if (stored.Place == ItemPlace.Inventory)
+            {
                 item.Visible = true;
+                MakeHeld(item, definition);
+            }
+            else if (installed.Contains(definition.Name))
+                MakeHeld(item, definition);
+            else if (stored.Place == ItemPlace.Mail && definition.RequiresCanTakeOverride)
+                item.SetOwnNumber(CarryCanTake, 1);
             if (stored.Mail is StoredMail m)
             {
                 item.Visible = m.Visible;
@@ -69,6 +84,11 @@ internal static class SavelessRebuild
                 item.RoomFlags = m.RoomFlags;
             }
         }
+
+        if (input.FuseBox is { } fuseBox)
+            SavelessPuzzleRebuild.Apply(tree, fuseBox);
+        if (input.Titania is { } titania)
+            SavelessPuzzleRebuild.Apply(tree, titania);
 
         SaveGameState state = tree.GameState with
         {
@@ -80,6 +100,15 @@ internal static class SavelessRebuild
         {
             state = state with { Room = p.Room, Node = p.Node, View = p.View };
             WritePetLocation(inventory, p);
+            // The panel door (CEnterExitView) plays its opening and hides on the enter-view message, which a load during
+            // play doesn't send. The frame matters as much as hiding it: drops test the pixels of hidden objects too, so
+            // on its shut frame it would take every fuse. Leaving the view shows it again.
+            if ((p.Room, p.Node, p.View) == FuseBoxView)
+            {
+                SaveObject door = tree.Find("BridgePanelDoor", "CEnterExitView");
+                door.Visible = false;
+                door.Frame = door.GetOwnNumber(EnterEndFrame);
+            }
             if (p.SecondClassExit is string second)
                 tree.Find("SecClassRoomLeaver", "CExitStateRoom").SetOwnString(MovePlayerToDestination, second);
             if (p.FirstClassExit is string first)
@@ -95,6 +124,32 @@ internal static class SavelessRebuild
         tree.GameState = state;
 
         return unknown;
+    }
+
+    private static readonly (int Room, int Node, int View) FuseBoxView = (37, 12, 1);
+
+    // CEnterExitView::_enterEndFrame, in lines before CGameObject::save.
+    private const int EnterEndFrame = 3;
+
+    // CCarry's own fields, in lines before CGameObject::save.
+    private const int CarryVisibleFrame = 1;
+    private const int CarryEnterFrameSet = 2;
+    private const int CarryCanTake = 12;
+
+    /// <summary>What being picked up does to an item, beyond moving it, as in ItemSync.MoveIntoInventory. Without it
+    /// the item can't be dragged back out of the PET: _canTake may be off, and the game tests the pixel under the
+    /// mouse in the item's current frame, centred by its bounds.</summary>
+    private static void MakeHeld(SaveObject item, ItemDefinition definition)
+    {
+        if (definition.PickedUpVisibleFrame is { } pickedUp)
+            item.SetOwnNumber(CarryVisibleFrame, pickedUp);
+        if (item.GetOwnNumber(CarryVisibleFrame) is var frame and not -1)
+            item.Frame = frame;
+        item.SetOwnNumber(CarryEnterFrameSet, 1);
+        if (definition.RequiresCanTakeOverride || definition.RequiresCanTakeRestoreToggle)
+            item.SetOwnNumber(CarryCanTake, 1);
+        if (definition.InventoryBoundsSize is { } size)
+            item.SetSize(size.Width, size.Height);
     }
 
     // CMovePlayerTo::save: version, _destination, then CGameObject::save. CExitStateRoom adds only a version before.

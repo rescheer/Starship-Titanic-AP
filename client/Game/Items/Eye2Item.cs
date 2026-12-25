@@ -10,5 +10,6 @@ internal static class Eye2Item
         HomeRnvs = new[] { new RoomNodeView(21, 1, 4) },
         DefaultParent = new DefaultParent(null, "CViewItem"),
         RequiresCanTakeOverride = true,
+        PickedUpVisibleFrame = 1,
     };
 }

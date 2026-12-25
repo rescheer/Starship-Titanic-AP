@@ -65,10 +65,13 @@ internal sealed record StoredSnapshot(
     IReadOnlyDictionary<string, StoredItem> Items,
     StoredPosition? Position,
     StoredClass? Class,
-    IReadOnlyList<StoredRoomGlyph>? Staterooms = null)
+    IReadOnlyList<StoredRoomGlyph>? Staterooms = null,
+    StoredFuseBox? FuseBox = null,
+    StoredTitania? Titania = null)
 {
     /// <summary>Nothing stored yet: the slot hasn't had a game captured.</summary>
-    public bool IsEmpty => Meta is null && Items.Count == 0 && Position is null && Class is null && Staterooms is null;
+    public bool IsEmpty => Meta is null && Items.Count == 0 && Position is null && Class is null && Staterooms is null
+        && FuseBox is null && Titania is null;
 
     /// <summary>Decodes the values of <see cref="SavelessState.RebuildKeys"/>; a key missing from
     /// <paramref name="values"/> reads as not stored. Throws <see cref="SavelessFormatException"/>.</summary>
@@ -80,7 +83,9 @@ internal sealed record StoredSnapshot(
             SavelessState.DecodeItems(Get(SavelessState.ItemsKey)),
             SavelessState.DecodePosition(Get(SavelessState.PositionKey)),
             SavelessState.DecodeClass(Get(SavelessState.ClassKey)),
-            SavelessState.DecodeStaterooms(Get(SavelessState.StateroomsKey)));
+            SavelessState.DecodeStaterooms(Get(SavelessState.StateroomsKey)),
+            SavelessState.DecodeFuseBox(Get(SavelessState.FuseBoxKey)),
+            SavelessState.DecodeTitania(Get(SavelessState.TitaniaKey)));
     }
 }
 
@@ -113,8 +118,12 @@ internal static class SavelessState
     public const string ClassKey = "st_saveless_class";
     public const string StateroomsKey = "st_saveless_staterooms";
 
+    public const string FuseBoxKey = "st_saveless_fuse_box";
+    public const string TitaniaKey = "st_saveless_titania";
+
     /// <summary>Every key a rebuild reads.</summary>
-    public static readonly IReadOnlyList<string> RebuildKeys = [MetaKey, ItemsKey, PositionKey, ClassKey, StateroomsKey];
+    public static readonly IReadOnlyList<string> RebuildKeys =
+        [MetaKey, ItemsKey, PositionKey, ClassKey, StateroomsKey, FuseBoxKey, TitaniaKey];
 
     /// <summary>The most room glyphs a stored value may hold. <c>CPetRooms::addRoom</c> keeps at most 32.</summary>
     public const int MaxRoomGlyphs = 32;
@@ -298,6 +307,82 @@ internal static class SavelessState
                 (int)ReadLong(StateroomsKey, room, "mode", min: 0, max: 2, what: what)));
         }
         return rooms;
+    }
+
+    // Fuse Box: {"v": 1, "sockets": {"BeamSetting": "BeamBridge"}, "knobs": {"BeamKnob": {"pressed": true,
+    // "enabled": false}, ...}, "chicken_mode": 1}. Empty sockets are left out, and every knob is there.
+    public static JObject EncodeFuseBox(StoredFuseBox fuseBox)
+    {
+        var knobs = new JObject();
+        foreach (string name in SavelessPuzzles.Knobs)
+            knobs[name] = new JObject { ["pressed"] = fuseBox.Knobs[name].Pressed, ["enabled"] = fuseBox.Knobs[name].Enabled };
+        return new JObject
+        {
+            [VersionField] = FormatVersion,
+            ["sockets"] = EncodeHolders(fuseBox.Sockets),
+            ["knobs"] = knobs,
+            ["chicken_mode"] = fuseBox.ChickenMode,
+        };
+    }
+
+    public static StoredFuseBox? DecodeFuseBox(JToken? value)
+    {
+        if (Open(FuseBoxKey, value) is not JObject o)
+            return null;
+        Dictionary<string, string> sockets = DecodeHolders(FuseBoxKey, o, "sockets",
+            (socket, fuse) => SavelessPuzzles.IsSocket(socket) && SavelessPuzzles.FuseFrames.ContainsKey(fuse));
+        if (o["knobs"] is not JObject list)
+            throw new SavelessFormatException(FuseBoxKey, "\"knobs\" is missing or not an object");
+        var knobs = new Dictionary<string, StoredKnob>(StringComparer.Ordinal);
+        foreach (string name in SavelessPuzzles.Knobs)
+        {
+            if (list[name] is not JObject knob)
+                throw new SavelessFormatException(FuseBoxKey, $"{name} is missing or not an object");
+            knobs[name] = new StoredKnob(ReadBool(FuseBoxKey, knob, "pressed", name), ReadBool(FuseBoxKey, knob, "enabled", name));
+        }
+        return new StoredFuseBox(sockets, knobs,
+            (int)ReadLong(FuseBoxKey, o, "chicken_mode", min: 0, max: SavelessPuzzles.MaxChickenMode));
+    }
+
+    // Titania: {"v": 1, "slots": {"Ear2Slot": "Ear 2", "SpeechCentreSlot": "AuditoryCentre"}, "woken": false,
+    // "speech_pending": true}. Empty slots are left out. A card can be in another card's slot.
+    public static JObject EncodeTitania(StoredTitania titania) => new()
+    {
+        [VersionField] = FormatVersion,
+        ["slots"] = EncodeHolders(titania.Slots),
+        ["woken"] = titania.Woken,
+        ["speech_pending"] = titania.SpeechPending,
+    };
+
+    public static StoredTitania? DecodeTitania(JToken? value) =>
+        Open(TitaniaKey, value) is JObject o
+            ? new StoredTitania(DecodeHolders(TitaniaKey, o, "slots", SavelessPuzzles.SlotTakes),
+                ReadBool(TitaniaKey, o, "woken", "Titania"), ReadBool(TitaniaKey, o, "speech_pending", "Titania"))
+            : null;
+
+    /// <summary>What each socket or slot holds, sorted by name so the same state always encodes the same.</summary>
+    private static JObject EncodeHolders(IReadOnlyDictionary<string, string> holders)
+    {
+        var encoded = new JObject();
+        foreach ((string holder, string item) in holders.OrderBy(h => h.Key, StringComparer.Ordinal))
+            encoded[holder] = item;
+        return encoded;
+    }
+
+    private static Dictionary<string, string> DecodeHolders(string key, JObject o, string field, Func<string, string, bool> takes)
+    {
+        if (o[field] is not JObject list)
+            throw new SavelessFormatException(key, $"\"{field}\" is missing or not an object");
+        var holders = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach ((string holder, JToken? token) in list)
+        {
+            if (token is not JValue { Type: JTokenType.String } || (string?)token is not { } item || !takes(holder, item))
+                throw new SavelessFormatException(key, $"{holder} can't hold {token}");
+            if (holders.ContainsValue(item))
+                throw new SavelessFormatException(key, $"{item} is in two places");
+            holders[holder] = item;
+        }
+        return holders;
     }
 
     /// <summary>Null for a key that isn't stored. Otherwise the value as an object, once its version is known.</summary>

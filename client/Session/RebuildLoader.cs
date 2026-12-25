@@ -419,7 +419,8 @@ internal sealed class RebuildLoader
             return false;
         }
 
-        return BuildAndLoad(gameManager, target, new RebuildInput(stored.Items, stored.Position, passengerClass, PriorClass: null, stored.Staterooms),
+        return BuildAndLoad(gameManager, target, new RebuildInput(stored.Items, stored.Position, passengerClass, PriorClass: null, stored.Staterooms,
+                stored.FuseBox, stored.Titania),
             stored.IsEmpty);
     }
 

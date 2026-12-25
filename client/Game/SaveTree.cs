@@ -350,6 +350,33 @@ internal sealed class SaveObject
         GameObjectFieldsLine += values.Count;
     }
 
+    /// <summary>The frame shown when the save loads (<c>getMovieFrame()</c>). Can't be used on an object saved with
+    /// movie ranges, which come before it; none of newgame.st's puzzle objects have any.</summary>
+    public int Frame
+    {
+        get => ReadNumber(_lines[AfterMovieRanges(0)])!.Value;
+        set => SetNumberLine(AfterMovieRanges(0), value);
+    }
+
+    /// <summary><c>CGameObject::_cursorId</c>, with the same limit as <see cref="Frame"/>.</summary>
+    public int CursorId
+    {
+        get => ReadNumber(_lines[AfterMovieRanges(1)])!.Value;
+        set => SetNumberLine(AfterMovieRanges(1), value);
+    }
+
+    /// <summary>A line after <c>CGameObject::save</c>'s version and its empty movie range list: 7, 0, "L", 0.</summary>
+    private int AfterMovieRanges(int offset)
+    {
+        int i = GameObjectStartLine + 4 + offset;
+        if (GameObjectStartLine < 0 || _lines[GameObjectStartLine + 3] != "\t0 " || ReadNumber(_lines[i]) is null)
+            throw new InvalidOperationException($"{this} isn't a game object with no movie ranges");
+        return i;
+    }
+
+    private void SetNumberLine(int i, int value) =>
+        _lines[i] = Indent(_lines[i]) + value.ToString(CultureInfo.InvariantCulture) + " ";
+
     private string OwnLine(int linesBefore)
     {
         if (GameObjectStartLine < 0)
@@ -382,6 +409,27 @@ internal sealed class SaveObject
             bool visible = value ?? throw new ArgumentNullException(nameof(value));
             WriteGameObjectNumber(5, visible ? 1 : 0);
         }
+    }
+
+    /// <summary>The size of <c>CGameObject::_bounds</c>, saved as "width height" after its position. Throws
+    /// InvalidOperationException if this isn't a game object, or the line isn't a point.</summary>
+    public (int Width, int Height) Size
+    {
+        get
+        {
+            string[] parts = IsGameObject ? _lines[GameObjectFieldsLine - 13].Trim().Split(' ') : [];
+            return parts.Length == 2 && int.TryParse(parts[0], CultureInfo.InvariantCulture, out int width)
+                && int.TryParse(parts[1], CultureInfo.InvariantCulture, out int height)
+                    ? (width, height)
+                    : throw new InvalidOperationException($"{this} has no bounds size");
+        }
+    }
+
+    public void SetSize(int width, int height)
+    {
+        _ = Size;
+        int i = GameObjectFieldsLine - 13;
+        _lines[i] = Indent(_lines[i]) + string.Create(CultureInfo.InvariantCulture, $"{width} {height} ");
     }
 
     /// <summary><c>CGameObject::_isPendingMail</c>: mail on its way to <see cref="DestRoomFlags"/>. Null if this

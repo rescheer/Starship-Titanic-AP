@@ -10,5 +10,6 @@ internal static class Ear1Item
         HomeRnvs = new[] { new RoomNodeView(6, 4, 3) },
         DefaultParent = new DefaultParent("SW", "CViewItem"),
         RestoreFieldOverride = new RestoreFieldOverride(202, 231, 282, 311, null, 0, KeepVisible: false),
+        PickedUpVisibleFrame = 1,
     };
 }

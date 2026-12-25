@@ -12,5 +12,6 @@ internal static class NoseItem
         HomeParentIsDropTargetDisplay = true,
         // Authored _bounds are 120x120 (never redrawn while hidden in the NoseHolder); the real surface is 80x80.
         InventoryBoundsSize = (80, 80),
+        PickedUpVisibleFrame = 1,
     };
 }

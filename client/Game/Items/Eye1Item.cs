@@ -9,5 +9,6 @@ internal static class Eye1Item
         PickupLocationName = "1st Class Stateroom - Titania's Eye (Light)",
         HomeRnvs = new[] { new RoomNodeView(7, 6, 4) },
         DefaultParent = new DefaultParent(null, "CViewItem"),
+        PickedUpVisibleFrame = 1,
     };
 }

@@ -14,5 +14,6 @@ internal static class Ear2Item
         HideSiblingOnRestore = ("Replacement Phonograph Ear", "CReplacementEar"),
         RequiresCanTakeOverride = true,
         RestoreCanTakeRequiresMusicSolved = true,
+        PickedUpVisibleFrame = 1,
     };
 }

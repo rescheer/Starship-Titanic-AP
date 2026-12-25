@@ -223,6 +223,8 @@ public class SavelessStateTests
             case SavelessState.ItemsKey: SavelessState.DecodeItems(value); break;
             case SavelessState.ClassKey: SavelessState.DecodeClass(value); break;
             case SavelessState.StateroomsKey: SavelessState.DecodeStaterooms(value); break;
+            case SavelessState.FuseBoxKey: SavelessState.DecodeFuseBox(value); break;
+            case SavelessState.TitaniaKey: SavelessState.DecodeTitania(value); break;
             default: SavelessState.DecodePosition(value); break;
         }
     }
@@ -233,6 +235,9 @@ public class SavelessStateTests
         SavelessState.ItemsKey => SavelessState.EncodeItems(new Dictionary<string, StoredItem> { ["Lemon"] = new(ItemPlace.Hidden, Delivered) }),
         SavelessState.ClassKey => SavelessState.EncodeClass(new StoredClass(true)),
         SavelessState.StateroomsKey => SavelessState.EncodeStaterooms(SlotTwoRooms),
+        SavelessState.FuseBoxKey => SavelessState.EncodeFuseBox(new StoredFuseBox(SavelessPuzzles.StartingSockets,
+            SavelessPuzzles.Knobs.ToDictionary(k => k, _ => new StoredKnob(true, false)), 1)),
+        SavelessState.TitaniaKey => SavelessState.EncodeTitania(new StoredTitania(new Dictionary<string, string> { ["NoseSlot"] = "Nose" }, false, true)),
         _ => SavelessState.EncodePosition(new StoredPosition(1, 1, 1, 1, 1, 1, 1, 1, 1)),
     };
 

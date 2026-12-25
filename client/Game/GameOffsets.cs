@@ -268,6 +268,13 @@ public static class GameOffsets
     public const long ShipSettingFrameTargetOffset = 0x1E0; // CString: size (int32) @ +0, data ptr (int64) @ +8
     public const int CursorArrow = 1;
 
+    // CShipSettingButton (titanic/game/ship_setting_button.h) - a Fuse Box knob: _pressed then _enabled, two bools
+    // after CGameObject's fields and _target (a CString at 0x128). From the class's save in the disassembly.
+    public const long ShipSettingButtonPressedOffset = 0x150;
+
+    // CChickenDispensor::_dispenseMode (titanic/game/chicken_dispensor.h), an int after _disabled (0x181).
+    public const long ChickenDispenserModeOffset = 0x184;
+
     // CHeadSlot / CBrainSlot (titanic/game/head_slot.h, brain_slot.h) - Titania's sockets for her head pieces and brain
     // parts. _occupied directly follows CGameObject's _visible (CHeadSlot::AddHeadPieceMsg writes it at 0x23E4B2E) and
     // _target holds the installed part's name. Taking a part out clears _occupied, but only CHeadSlot resets _target.
@@ -299,6 +306,9 @@ public static class GameOffsets
             ["Nose"] = 0x161,
             ["Mouth"] = 0x162,
         };
+
+    // CTitania::_showSpeech, the bool after the part flags: her speech on first being seen is still to come.
+    public const long TitaniaShowSpeechOffset = 0x163;
 
     // CDropTarget (titanic/core/drop_target.h) - fields follow CGameObject from 0x124, same as CCarry's. A drop target
     // shows its held item by its own frame (_dropFrame) rather than the item's, picked only in EnterViewMsg.

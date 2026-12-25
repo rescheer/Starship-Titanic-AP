@@ -240,6 +240,10 @@ internal sealed class SavelessSync
                 MarkDirty("check-in");
             if (CaptureStaterooms() is { } rooms && Changed(SavelessState.StateroomsKey, SavelessState.EncodeStaterooms(rooms)))
                 MarkDirty("staterooms");
+            if (SavelessPuzzles.ReadFuseBox(_ctx.Mem, project) is { } fuseBox && Changed(SavelessState.FuseBoxKey, SavelessState.EncodeFuseBox(fuseBox)))
+                MarkDirty("fuse box");
+            if (SavelessPuzzles.ReadTitania(_ctx.Mem, project) is { } titania && Changed(SavelessState.TitaniaKey, SavelessState.EncodeTitania(titania)))
+                MarkDirty("Titania");
         }
         if (_ctx.TickCount - _lastBackstop >= BackstopTicks)
         {
@@ -307,6 +311,13 @@ internal sealed class SavelessSync
             values[SavelessState.ClassKey] = SavelessState.EncodeClass(stored);
         if (CaptureStaterooms() is { } rooms)
             values[SavelessState.StateroomsKey] = SavelessState.EncodeStaterooms(rooms);
+        if (_ctx.Project is { } project)
+        {
+            if (SavelessPuzzles.ReadFuseBox(_ctx.Mem, project) is { } fuseBox)
+                values[SavelessState.FuseBoxKey] = SavelessState.EncodeFuseBox(fuseBox);
+            if (SavelessPuzzles.ReadTitania(_ctx.Mem, project) is { } titania)
+                values[SavelessState.TitaniaKey] = SavelessState.EncodeTitania(titania);
+        }
         return values.Where(v => Changed(v.Key, v.Value)).ToDictionary(v => v.Key, v => v.Value, StringComparer.Ordinal);
     }
 

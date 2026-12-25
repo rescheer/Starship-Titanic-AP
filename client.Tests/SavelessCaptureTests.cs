@@ -56,7 +56,7 @@ public class SavelessCaptureTests
         Assert.Equal(new StoredItem(ItemPlace.Inventory, State(ItemStage.Inventory, true)),
             SavelessCapture.Classify(LiveItemParent.Elsewhere,
                 new ItemPersistedState(ItemStage.Restored, true, ItemPulledFrom.Inventory, ReshowSibling: true), default));
-        Assert.Equal(new StoredItem(ItemPlace.Inventory, State(ItemStage.Inventory, false)),
+        Assert.Equal(new StoredItem(ItemPlace.Hidden, State(ItemStage.Inventory, false)),
             SavelessCapture.Classify(LiveItemParent.Elsewhere,
                 new ItemPersistedState(ItemStage.Restored, false, ItemPulledFrom.Installed, InstalledVisible: true, InstalledFlag: true), default));
         Assert.Equal(new StoredItem(ItemPlace.Hidden, State(ItemStage.Hidden, true)),

@@ -13,5 +13,6 @@ internal static class MouthItem
         RestoreLoadsEnterFrame = true,
         // Hidden until the gondolier puzzle's CVisibleMsg, which loads _visibleFrame (left at 2, the glyph).
         RestoreResetsVisibleFrame = true,
+        PickedUpVisibleFrame = 2,
     };
 }
