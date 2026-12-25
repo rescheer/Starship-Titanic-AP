@@ -189,7 +189,7 @@ internal sealed partial class ClientSession
 
         ReleaseHeldPetMessages();
 
-        // Before the guard, which would otherwise tag and start syncing a new game that's about to be replaced.
+        // Before the guard, which would otherwise block a new game that's about to be replaced, and say so.
         if (_rebuildLoader.Update(gameManager.Value, rnv))
             return;
 
@@ -205,7 +205,7 @@ internal sealed partial class ClientSession
 
         // --- Save/seed guard gate: everything below reads and writes the save on the AP server's behalf
         // (item syncing, location checks, mail delivery, class upgrades).
-        _saveSeedGuard.Evaluate(gameManager.Value);
+        _saveSeedGuard.Evaluate();
         Ticked?.Invoke();
         if (Options.EnforceSaveSeedGuard && _saveSeedGuard.State != SaveSeedGuardState.Ok)
             return;

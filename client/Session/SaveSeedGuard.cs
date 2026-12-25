@@ -9,8 +9,8 @@ public enum SaveSeedGuardState
 }
 
 /// <summary>Decides whether it's safe to sync the attached save with the connected AP seed, by checking the seed tag
-/// stored on the save's BeamBridge item (see <see cref="SaveSeedTag"/>). Tags fresh saves automatically; anything
-/// else that doesn't match blocks AP syncing until /reload replaces the game with the slot's.</summary>
+/// stored on the save's BeamBridge item (see <see cref="SaveSeedTag"/>). Anything that doesn't match, an untagged
+/// game included, blocks AP syncing until /reload replaces the game with the slot's.</summary>
 internal sealed class SaveSeedGuard
 {
     private const int BeamBridgeMissLimit = 100; // 100 * 50ms = 5s
@@ -41,7 +41,7 @@ internal sealed class SaveSeedGuard
 
     /// <summary>Computes and caches whether it's safe to act on the currently attached save under the currently connected AP seed,
     /// re-verifying periodically once a verdict is reached.</summary>
-    public void Evaluate(long gameManager)
+    public void Evaluate()
     {
         // A mismatch seen on an Ok save is confirmed tick by tick, not at the recheck interval, so TagMismatchLimit
         // counts ticks in every state.
@@ -85,27 +85,10 @@ internal sealed class SaveSeedGuard
 
         if (stored.Value == 0)
         {
+            // Only a game the client built or kept for a slot carries a tag (RebuildLoader tags the one new game it
+            // keeps), so an untagged game was started without it.
             _tagMismatches = 0;
-            bool? petActive = GameState.ReadPetActive(_ctx.Mem, gameManager);
-            if (petActive == false)
-            {
-                if (SaveSeedTag.WriteSeedTag(_ctx.Mem, beamBridgeAddr.Value, tag))
-                {
-                    State = SaveSeedGuardState.Ok;
-                    const string taggedMessage = "Save/seed guard: tagged fresh save with current AP seed/slot";
-                    _ctx.Report.ReportAction(true, taggedMessage);
-                    _ctx.Report.AppendServerLog($"CLIENT: {taggedMessage}", bold: true);
-                    _ctx.ShowPetMessage("AP: This fresh save has been tagged and linked to the connected AP seed/slot.");
-                }
-                else
-                {
-                    Block("Save/seed guard: couldn't tag this new game for the slot, so AP sync is paused.");
-                }
-            }
-            else
-            {
-                Block("Save/seed guard: this game wasn't built by the client for any slot (started without the client?), so AP sync is paused.");
-            }
+            Block("Save/seed guard: this game wasn't built by the client for any slot (started without the client?), so AP sync is paused.");
             return;
         }
 

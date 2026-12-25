@@ -27,12 +27,9 @@ internal sealed partial class ClientSession
             if (gameManager is not null)
             {
                 _ctx.Project = GameState.ResolveProject(_mem, gameManager.Value);
+                // The guard waits for the first tick, which gives RebuildLoader the first look at a new game.
                 if (_ctx.Project is not null)
-                {
                     NotifyItemsChanged();
-
-                    _saveSeedGuard.Evaluate(gameManager.Value);
-                }
             }
         }
         else

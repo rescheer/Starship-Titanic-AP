@@ -110,9 +110,10 @@ internal sealed class RebuildLoader
         return "Reloading this slot's game...";
     }
 
-    /// <summary>Moves any rebuild along. True while a new game is being swapped, from the first tick it qualifies
-    /// until the tree is rebuilt (see <see cref="Reset"/>), when nothing else may walk a tree the game is about to
-    /// replace or tag it for the seed. A /reload doesn't hold the game up while it reads the stored state.</summary>
+    /// <summary>Moves any rebuild along. True while a new game waits to be judged or is being swapped, until the tree
+    /// is rebuilt (see <see cref="Reset"/>): nothing else may walk a tree the game is about to replace, and the guard,
+    /// which blocks an untagged game, mustn't tell the player it isn't the slot's. A /reload doesn't hold the game up
+    /// while it reads the stored state.</summary>
     public bool Update(long gameManager, RoomNodeView? rnv)
     {
         if (_loadRequested)
@@ -154,12 +155,12 @@ internal sealed class RebuildLoader
             return StartRead(Trigger.Reload);
         }
 
-        if (!_newGameDecided && SaveLoadHook.IsInstalled && IsUntouchedNewGame(gameManager, rnv, out bool sure))
-        {
-            _newGameDecided = true;
-            return sure && StartRead(Trigger.NewGame);
-        }
-        return false;
+        if (_newGameDecided || !SaveLoadHook.IsInstalled || _ctx.Ap.SeedName is null || !IsNewGameInHome(gameManager, rnv))
+            return false;
+        if (!IsUntouchedNewGame(gameManager, rnv, out bool sure))
+            return true; // held until it can be judged: interactive, with the project known
+        _newGameDecided = true;
+        return sure && StartRead(Trigger.NewGame);
     }
 
     /// <summary>Moves the startup load along. Call on the ticks there's no game yet. While the copyright screen or the
@@ -206,7 +207,7 @@ internal sealed class RebuildLoader
     private bool IsUntouchedNewGame(long gameManager, RoomNodeView? rnv, out bool sure)
     {
         sure = false;
-        if (rnv?.Room != HomeRoom || GameState.ReadPetActive(_ctx.Mem, gameManager) != false)
+        if (!IsNewGameInHome(gameManager, rnv))
             return false;
         if (!IsInteractive(gameManager))
             return false;
@@ -229,6 +230,10 @@ internal sealed class RebuildLoader
         sure = true;
         return true;
     }
+
+    /// <summary>In Home with the PET off, which only newgame.st has, as the game refuses to save with the PET off.</summary>
+    private bool IsNewGameInHome(long gameManager, RoomNodeView? rnv) =>
+        rnv?.Room == HomeRoom && GameState.ReadPetActive(_ctx.Mem, gameManager) == false;
 
     private bool IsInteractive(long gameManager) =>
         _ctx.Mem.ReadInt32(gameManager + GameOffsets.GameMode) == GameOffsets.GameModeInteractive;
@@ -295,7 +300,16 @@ internal sealed class RebuildLoader
                 ? "Rebuild: this slot's first game, and Skip Intro is off - leaving the startup screens alone"
                 : "Rebuild: this slot's first game, and Skip Intro is off - playing the intro");
             if (trigger == Trigger.NewGame)
+            {
+                // The one game the client keeps rather than builds, so it's tagged here, where it's known to be this
+                // slot's: the guard tags nothing.
+                if (!TagForSlot(target.SeedTag))
+                {
+                    Fail("couldn't mark the new game as this slot's");
+                    return false;
+                }
                 _saveless.StartAfterIntro(target);
+            }
             return false;
         }
 
@@ -308,6 +322,12 @@ internal sealed class RebuildLoader
         return BuildAndLoad(gameManager, target, new RebuildInput(stored.Items, stored.Position, passengerClass, PriorClass: null),
             stored.IsEmpty);
     }
+
+    /// <summary>Writes the slot's seed tag on the running game's BeamBridge, so the save/seed guard accepts it.</summary>
+    private bool TagForSlot(long seedTag) =>
+        _ctx.Project is { } project
+        && SaveSeedTag.FindBeamBridgeAddress(_ctx.Mem, project) is { } beamBridge
+        && SaveSeedTag.WriteSeedTag(_ctx.Mem, beamBridge, seedTag);
 
     /// <summary>Writes the rebuild to slot 100 and has the game load it: through the pending-load path while a game
     /// runs, or at startup (<paramref name="gameManager"/> null) through <c>g_vm->_loadSaveSlot</c>.</summary>
