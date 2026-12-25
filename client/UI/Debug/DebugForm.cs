@@ -5,6 +5,7 @@ namespace StarshipTitanicAp;
 public sealed partial class DebugForm : Form
 {
     private readonly ClientSession _session;
+    private readonly DebugLogFile _logFile = new();
 
     // --- Top bar (shared across tabs) ---
     private readonly Button _btnAttach = new() { Text = "Attach", Width = 110, Height = 40 };
@@ -84,6 +85,9 @@ public sealed partial class DebugForm : Form
         _btnCopyAddress.Click += (_, _) => DoCopyAddressRow();
         _btnClearLog.Click += (_, _) => _txtLog.Clear();
 
+        AppendLog(_logFile.FilePath is { } logPath
+            ? $"Writing this log to {logPath}"
+            : "Couldn't open a log file next to the client - this log is kept here only");
         _session.Start();
     }
 
@@ -218,6 +222,7 @@ public sealed partial class DebugForm : Form
     /// <summary>Appends a line to the Log tab's history.</summary>
     private void AppendLog(string line)
     {
+        _logFile.WriteLine(line);
         _txtLog.AppendText(line + Environment.NewLine);
 
         const int maxLines = 2000;
@@ -240,6 +245,7 @@ public sealed partial class DebugForm : Form
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         _session.Dispose();
+        _logFile.Dispose();
         base.OnFormClosed(e);
     }
 }
