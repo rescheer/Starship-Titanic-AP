@@ -248,6 +248,8 @@ internal sealed class SavelessSync
                 MarkDirty("season");
             if (SavelessPuzzles.ReadFan(_ctx.Mem, project) is { } fan && Changed(SavelessState.FanKey, SavelessState.EncodeFan(fan)))
                 MarkDirty("fan");
+            if (SavelessPuzzles.ReadBarbot(_ctx.Mem, project) is { } barbot && Changed(SavelessState.BarbotKey, SavelessState.EncodeBarbot(barbot)))
+                MarkDirty("Barbot");
         }
         if (_ctx.TickCount - _lastBackstop >= BackstopTicks)
         {
@@ -325,6 +327,8 @@ internal sealed class SavelessSync
                 values[SavelessState.TitaniaKey] = SavelessState.EncodeTitania(titania);
             if (SavelessPuzzles.ReadFan(_ctx.Mem, project) is { } fan)
                 values[SavelessState.FanKey] = SavelessState.EncodeFan(fan);
+            if (SavelessPuzzles.ReadBarbot(_ctx.Mem, project) is { } barbot)
+                values[SavelessState.BarbotKey] = SavelessState.EncodeBarbot(barbot);
         }
         return values.Where(v => Changed(v.Key, v.Value)).ToDictionary(v => v.Key, v => v.Value, StringComparer.Ordinal);
     }

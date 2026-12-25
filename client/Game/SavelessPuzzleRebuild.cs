@@ -1,7 +1,7 @@
 namespace StarshipTitanicAp;
 
-/// <summary>Writes the Fuse Box, Titania's head, the Arboretum's season and the fan into a rebuild. Only what checks can't show is stored; the rest is
-/// worked out here the way the game's own messages would have set it, as a load during play sends none of them.</summary>
+/// <summary>Writes the Fuse Box, Titania's head, the Arboretum's season, the fan and the Barbot's drink into a rebuild.
+/// Only what checks can't show is stored; the rest is worked out here the way the game's own messages would have set it, as a load during play sends none of them.</summary>
 internal static class SavelessPuzzleRebuild
 {
     // CursorId
@@ -65,6 +65,14 @@ internal static class SavelessPuzzleRebuild
     private const int BirdSongStopped = 13;
     private const int PureeMovieLastFrame = 253;
 
+    private const int BarbotLemon = 38;
+    private const int BarbotTV = 37;
+    private const int BarbotPuree = 36;
+    private const int BarbotVodka = 31;
+    private const int BarbotGottenDrunk = 30;
+    private const int BarbotDrunk = 19;
+    private const int BarbotTVGiven = 18;
+
     /// <summary>What each season looks like: the background's frame with the Speech Center on the tree and with it
     /// taken (<c>CSeasonBackground</c>), the televisions' Arboretum picture, the shut gate's first frame for both cases,
     /// as the line <c>CArboretumGate</c> saves it on, and the music player's flag and volume lines. A new game's Summer
@@ -104,6 +112,10 @@ internal static class SavelessPuzzleRebuild
     /// <item>With no Fuse Box stored, a starting fuse counts as installed only if it was never moved.</item>
     /// <item>An item in the hidden room that was in the player's hands (stage Inventory) can only be there by being
     /// installed. With nothing holding it, it goes to the inventory, as ItemSync wouldn't deliver it again.</item>
+    /// <item>A Lemon or Crushed TV the Barbot has been given is used up. Capture stores a used item as in the inventory,
+    /// so it goes to the hidden room instead, at stage Inventory, where ItemSync leaves it.</item>
+    /// <item>The Vision Center counts as taken from him only once its pickup check has been sent, so a game stored
+    /// mid-drag can't lose the check.</item>
     /// </list></summary>
     public static RebuildInput Reconcile(RebuildInput input)
     {
@@ -137,13 +149,20 @@ internal static class SavelessPuzzleRebuild
         var held = new HashSet<string>(StringComparer.Ordinal);
         held.UnionWith(fuseBox?.Sockets.Values ?? []);
         held.UnionWith(titania?.Slots.Values ?? []);
+        bool UsedUp(string name) => input.Barbot is { } b && (name == "Lemon" && b.Lemon || name == "CrushedTV" && b.CrushedTV);
         var items = input.Items.ToDictionary(i => i.Key, i =>
-            i.Value is { Place: ItemPlace.Hidden, State.Stage: ItemStage.Inventory }
+            i.Value is { Place: ItemPlace.Inventory, State.Stage: ItemStage.Inventory } && UsedUp(i.Key)
+                ? i.Value with { Place = ItemPlace.Hidden }
+            : i.Value is { Place: ItemPlace.Hidden, State.Stage: ItemStage.Inventory }
                 && SavelessPuzzles.IsInstallable(i.Key) && !held.Contains(i.Key)
                 ? i.Value with { Place = ItemPlace.Inventory }
                 : i.Value, StringComparer.Ordinal);
 
-        return input with { Items = items, FuseBox = fuseBox, Titania = titania };
+        StoredBarbot? barbot = input.Barbot is { } given
+            ? given with { VisionCentreTaken = given.VisionCentreTaken && Stored("VisionCentre").State.CheckFired }
+            : null;
+
+        return input with { Items = items, FuseBox = fuseBox, Titania = titania, Barbot = barbot };
     }
 
     /// <summary>Applies a Fuse Box that <see cref="Reconcile"/> has been over.</summary>
@@ -281,6 +300,22 @@ internal static class SavelessPuzzleRebuild
             flock.SetOwnNumber(StarlingsDead, 1);
             flock.Visible = false;
         }
+    }
+
+    /// <summary>Applies a Barbot that <see cref="Reconcile"/> has been over. Until the Vision Center is taken it's back
+    /// on his shelf, and asking a drunk Barbot for it has him bring it out again. That sends the message that lets it be
+    /// picked up, which fetching one he'd put away doesn't.</summary>
+    public static void Apply(SaveTree tree, StoredBarbot given)
+    {
+        SaveObject barbot = tree.Find("Barbot", "CBarbot");
+        barbot.SetOwnNumber(BarbotLemon, given.Lemon ? 1 : 0);
+        barbot.SetOwnNumber(BarbotTV, given.CrushedTV ? 1 : 0);
+        barbot.SetOwnNumber(BarbotTVGiven, given.CrushedTV ? 1 : 0);
+        barbot.SetOwnNumber(BarbotPuree, given.Puree ? 1 : 0);
+        barbot.SetOwnNumber(BarbotVodka, given.Vodka ? 1 : 0);
+        barbot.SetOwnNumber(BarbotDrunk, given.Vodka ? 1 : 0);
+        barbot.SetOwnNumber(BarbotGottenDrunk, given.VisionCentreTaken ? 1 : 0);
+        tree.Find("BarShelfVisCentre", "CBarShelfVisCentre").Visible = !given.VisionCentreTaken;
     }
 
     /// <summary>Applies a Titania that <see cref="Reconcile"/> has been over.</summary>

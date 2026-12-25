@@ -229,6 +229,24 @@ public class SavelessStateTests
     public void RefusesAFanSpeedTheGameCannotHave(int speed) =>
         Assert.Throws<SavelessFormatException>(() => SavelessState.DecodeFan(JObject.Parse($$"""{"v": 1, "speed": {{speed}}}""")));
 
+    /// <summary>Each field on its own, so that no two can be swapped.</summary>
+    [Theory]
+    [InlineData(true, false, false, false, false)]
+    [InlineData(false, true, false, false, false)]
+    [InlineData(false, false, true, false, false)]
+    [InlineData(false, false, false, true, false)]
+    [InlineData(false, false, false, false, true)]
+    public void SnapshotDecodesTheBarbot(bool lemon, bool television, bool puree, bool vodka, bool taken)
+    {
+        var barbot = new StoredBarbot(lemon, television, puree, vodka, taken);
+        StoredSnapshot snapshot = StoredSnapshot.Decode(new Dictionary<string, JToken?>
+        {
+            [SavelessState.BarbotKey] = ViaServer(SavelessState.EncodeBarbot(barbot)),
+        });
+        Assert.Equal(barbot, snapshot.Barbot);
+        Assert.False(snapshot.IsEmpty);
+    }
+
     /// <summary>Any one key stored means the slot has had a game captured.</summary>
     [Fact]
     public void SnapshotWithOnlyTheClassIsNotEmpty() =>
@@ -251,6 +269,7 @@ public class SavelessStateTests
             case SavelessState.TitaniaKey: SavelessState.DecodeTitania(value); break;
             case SavelessState.SeasonKey: SavelessState.DecodeSeason(value); break;
             case SavelessState.FanKey: SavelessState.DecodeFan(value); break;
+            case SavelessState.BarbotKey: SavelessState.DecodeBarbot(value); break;
             default: SavelessState.DecodePosition(value); break;
         }
     }
@@ -266,6 +285,7 @@ public class SavelessStateTests
         SavelessState.TitaniaKey => SavelessState.EncodeTitania(new StoredTitania(new Dictionary<string, string> { ["NoseSlot"] = "Nose" }, false, true)),
         SavelessState.SeasonKey => SavelessState.EncodeSeason(StoredSeason.Winter),
         SavelessState.FanKey => SavelessState.EncodeFan(StoredFan.High),
+        SavelessState.BarbotKey => SavelessState.EncodeBarbot(new StoredBarbot(true, false, true, false, false)),
         _ => SavelessState.EncodePosition(new StoredPosition(1, 1, 1, 1, 1, 1, 1, 1, 1)),
     };
 

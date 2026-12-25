@@ -275,6 +275,16 @@ public static class GameOffsets
     // CFanControl::_state (titanic/game/fan_control.h), an int directly after CGameObject's _visible: -1 off, then 0 to 2.
     public const long FanControlStateOffset = 0x124;
 
+    // CBarbot (titanic/npcs/barbot.h) - what he's been given for the drink, and how far the Vision Center has got. All
+    // bools but _field134, an int. From CBarbot::load (0x2417650 on) and TrueTalkGetStateValueMsg (0x2417380 on).
+    public const long BarbotAddedLemonOffset = 0x1CC;
+    public const long BarbotAddedTVOffset = 0x1CD;
+    public const long BarbotAddedPuretOffset = 0x1CE;
+    public const long BarbotVisCentreOnCounterOffset = 0x1D8;
+    public const long BarbotAddedVodkaOffset = 0x1D9;
+    public const long BarbotGottenDrunkOffset = 0x1DA; // set as he puts the Vision Center on the counter
+    public const long BarbotVisCentrePutAwayOffset = 0x1DC; // _field134
+
     // CChickenDispensor::_dispenseMode (titanic/game/chicken_dispensor.h), an int after _disabled (0x181).
     public const long ChickenDispenserModeOffset = 0x184;
 

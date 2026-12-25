@@ -69,11 +69,12 @@ internal sealed record StoredSnapshot(
     StoredFuseBox? FuseBox = null,
     StoredTitania? Titania = null,
     StoredSeason? Season = null,
-    StoredFan? Fan = null)
+    StoredFan? Fan = null,
+    StoredBarbot? Barbot = null)
 {
     /// <summary>Nothing stored yet: the slot hasn't had a game captured.</summary>
     public bool IsEmpty => Meta is null && Items.Count == 0 && Position is null && Class is null && Staterooms is null
-        && FuseBox is null && Titania is null && Season is null && Fan is null;
+        && FuseBox is null && Titania is null && Season is null && Fan is null && Barbot is null;
 
     /// <summary>Decodes the values of <see cref="SavelessState.RebuildKeys"/>; a key missing from
     /// <paramref name="values"/> reads as not stored. Throws <see cref="SavelessFormatException"/>.</summary>
@@ -89,7 +90,8 @@ internal sealed record StoredSnapshot(
             SavelessState.DecodeFuseBox(Get(SavelessState.FuseBoxKey)),
             SavelessState.DecodeTitania(Get(SavelessState.TitaniaKey)),
             SavelessState.DecodeSeason(Get(SavelessState.SeasonKey)),
-            SavelessState.DecodeFan(Get(SavelessState.FanKey)));
+            SavelessState.DecodeFan(Get(SavelessState.FanKey)),
+            SavelessState.DecodeBarbot(Get(SavelessState.BarbotKey)));
     }
 }
 
@@ -126,10 +128,11 @@ internal static class SavelessState
     public const string TitaniaKey = "st_saveless_titania";
     public const string SeasonKey = "st_saveless_season";
     public const string FanKey = "st_saveless_fan";
+    public const string BarbotKey = "st_saveless_barbot";
 
     /// <summary>Every key a rebuild reads.</summary>
     public static readonly IReadOnlyList<string> RebuildKeys =
-        [MetaKey, ItemsKey, PositionKey, ClassKey, StateroomsKey, FuseBoxKey, TitaniaKey, SeasonKey, FanKey];
+        [MetaKey, ItemsKey, PositionKey, ClassKey, StateroomsKey, FuseBoxKey, TitaniaKey, SeasonKey, FanKey, BarbotKey];
 
     /// <summary>The most room glyphs a stored value may hold. <c>CPetRooms::addRoom</c> keeps at most 32.</summary>
     public const int MaxRoomGlyphs = 32;
@@ -381,6 +384,25 @@ internal static class SavelessState
         Open(FanKey, value) is JObject o
             ? (StoredFan)ReadLong(FanKey, o, "speed", min: (int)StoredFan.Off, max: (int)StoredFan.High)
             : null;
+
+    // Barbot: {"v": 1, "lemon": true, "crushed_tv": true, "puree": false, "vodka": false, "vision_centre_taken": false}
+    public static JObject EncodeBarbot(StoredBarbot barbot) => new()
+    {
+        [VersionField] = FormatVersion,
+        ["lemon"] = barbot.Lemon,
+        ["crushed_tv"] = barbot.CrushedTV,
+        ["puree"] = barbot.Puree,
+        ["vodka"] = barbot.Vodka,
+        ["vision_centre_taken"] = barbot.VisionCentreTaken,
+    };
+
+    public static StoredBarbot? DecodeBarbot(JToken? value)
+    {
+        if (Open(BarbotKey, value) is not JObject o)
+            return null;
+        bool Read(string field) => ReadBool(BarbotKey, o, field, "the Barbot");
+        return new StoredBarbot(Read("lemon"), Read("crushed_tv"), Read("puree"), Read("vodka"), Read("vision_centre_taken"));
+    }
 
     /// <summary>What each socket or slot holds, sorted by name so the same state always encodes the same.</summary>
     private static JObject EncodeHolders(IReadOnlyDictionary<string, string> holders)

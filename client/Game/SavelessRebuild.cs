@@ -9,6 +9,7 @@ namespace StarshipTitanicAp;
 /// <param name="Titania">Null keeps a new game's, with nothing installed.</param>
 /// <param name="Season">Null keeps a new game's, Summer.</param>
 /// <param name="Fan">Null keeps a new game's, off.</param>
+/// <param name="Barbot">Null keeps a new game's, given nothing.</param>
 /// <param name="StarlingsPureed">Whether their check is done, by this game or collected. It isn't stored.</param>
 internal sealed record RebuildInput(
     IReadOnlyDictionary<string, StoredItem> Items,
@@ -20,6 +21,7 @@ internal sealed record RebuildInput(
     StoredTitania? Titania = null,
     StoredSeason? Season = null,
     StoredFan? Fan = null,
+    StoredBarbot? Barbot = null,
     bool StarlingsPureed = false);
 
 /// <summary>Builds the save a connected game runs: the Skip Intro save, with the stored state applied.</summary>
@@ -98,6 +100,8 @@ internal static class SavelessRebuild
         SavelessPuzzleRebuild.ApplyArboretum(tree, input);
         if (input.Fan is { } fan)
             SavelessPuzzleRebuild.Apply(tree, fan);
+        if (input.Barbot is { } barbot)
+            SavelessPuzzleRebuild.Apply(tree, barbot);
         if (input.StarlingsPureed)
             SavelessPuzzleRebuild.PureeStarlings(tree);
 

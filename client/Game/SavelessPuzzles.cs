@@ -37,6 +37,11 @@ internal enum StoredFan
     High,
 }
 
+/// <summary>How far the Barbot's drink has got. The game sets <c>_drunkFlag</c> with the vodka, so it isn't kept apart.</summary>
+/// <param name="VisionCentreTaken">Whether the player has taken the Vision Center from him. One still on the counter, or
+/// put away again, isn't taken: the rebuild goes back to before he brought it out.</param>
+internal sealed record StoredBarbot(bool Lemon, bool CrushedTV, bool Puree, bool Vodka, bool VisionCentreTaken);
+
 /// <summary>The names the Fuse Box and Titania's head are made of, shared by capture, storage and the rebuild, and the
 /// live reads of every stored puzzle.</summary>
 internal static class SavelessPuzzles
@@ -165,6 +170,25 @@ internal static class SavelessPuzzles
         && mem.ReadInt32(control + GameOffsets.FanControlStateOffset) is { } state && Enum.IsDefined((StoredFan)state)
             ? (StoredFan)state
             : null;
+
+    /// <summary>Reads what the running game's Barbot has been given. Null if it can't be read.</summary>
+    public static StoredBarbot? ReadBarbot(MemoryReader mem, long project)
+    {
+        if (GameState.FindRoomByName(mem, project, "Bar") is not { } bar
+            || GameState.FindDescendant(mem, bar, "Barbot", "CBarbot") is not { } barbot
+            || mem.ReadInt32(barbot + GameOffsets.BarbotVisCentrePutAwayOffset) is not { } putAway)
+            return null;
+
+        bool? Flag(long offset) => mem.ReadBytes(barbot + offset, 1) is [<= 1] flag ? flag[0] != 0 : null;
+        return Flag(GameOffsets.BarbotAddedLemonOffset) is { } lemon
+            && Flag(GameOffsets.BarbotAddedTVOffset) is { } television
+            && Flag(GameOffsets.BarbotAddedPuretOffset) is { } puree
+            && Flag(GameOffsets.BarbotAddedVodkaOffset) is { } vodka
+            && Flag(GameOffsets.BarbotGottenDrunkOffset) is { } broughtOut
+            && Flag(GameOffsets.BarbotVisCentreOnCounterOffset) is { } onCounter
+                ? new StoredBarbot(lemon, television, puree, vodka, broughtOut && !onCounter && putAway == 0)
+                : null;
+    }
 
     /// <summary>Reads the running game's Titania, with null as in <see cref="ReadFuseBox"/>.</summary>
     public static StoredTitania? ReadTitania(MemoryReader mem, long project)

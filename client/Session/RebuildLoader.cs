@@ -420,7 +420,7 @@ internal sealed class RebuildLoader
         }
 
         return BuildAndLoad(gameManager, target, new RebuildInput(stored.Items, stored.Position, passengerClass, PriorClass: null, stored.Staterooms,
-                stored.FuseBox, stored.Titania, stored.Season, stored.Fan,
+                stored.FuseBox, stored.Titania, stored.Season, stored.Fan, stored.Barbot,
                 StarlingsPureed: _ctx.Ap.IsLocationCheckedOrQueued(ClientSession.PureedStarlingsLocation)),
             stored.IsEmpty);
     }
