@@ -56,7 +56,9 @@ internal sealed partial class ClientSession
         {
             AttachStatus = "Not attached: the game already has a client";
             _readyToPlayLogged = false;
-            AppendServerLog("CLIENT: Starship Titanic already has another client attached. Close that client, then click Attach. If it crashed, restart the game first.");
+            AppendServerLog(_apConnection.State == ApConnectionState.Connected
+                ? "CLIENT: Starship Titanic already has another client attached. This one attaches once that client closes. If that client crashed, restart the game."
+                : "CLIENT: Starship Titanic already has another client attached. Close that client, then click Attach. If it crashed, restart the game first.");
         }
         else if (result == AttachResult.NotRunning)
         {

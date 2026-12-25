@@ -14,8 +14,14 @@ internal sealed class RebuildLoader
     /// <summary>No list the player sees reaches it: ScummVM's lists stop at 99, and the PET has 5 slots.</summary>
     public const int SaveSlot = 100;
 
-    /// <summary>10 s of the game able to take a requested load, which it does on its next draw.</summary>
-    private const int LoadTimeoutTicks = 10 * 20;
+    /// <summary>10 s of the startup screens able to take a requested load.</summary>
+    private const int StartupLoadTimeoutTicks = 10 * 20;
+
+    /// <summary>A running game takes a requested load on its next draw, but some movies (the intro's among them) play in
+    /// a loop of their own that runs the hook and never draws, with the game still in interactive mode. So after 3 s
+    /// the player is told why nothing has happened, and only after 5 minutes, longer than any movie, is it given up.</summary>
+    private const int LoadSlowTicks = 3 * 20;
+    private const int LoadTimeoutTicks = 5 * 60 * 20;
 
     /// <summary>Ticks in a row a request has to look lost before it's given up.</summary>
     private const int LoadLostTicks = 3;
@@ -247,7 +253,12 @@ internal sealed class RebuildLoader
         }
         _loadLostTicks = 0;
 
-        if (GameThreadHook.IsPumping(_ctx.Mem) && ++_loadWaitTicks >= LoadTimeoutTicks)
+        if (!GameThreadHook.IsPumping(_ctx.Mem))
+            return true;
+        _loadWaitTicks++;
+        if (_loadWaitTicks == LoadSlowTicks)
+            _ctx.Report.AppendServerLog("CLIENT: The game is busy, probably playing a movie. This slot's save data loads when it's done");
+        if (_loadWaitTicks >= LoadTimeoutTicks)
         {
             // Back to how RequestLoad found it, if the game still hasn't taken it.
             if (_ctx.Mem.ReadInt32(gameManager + GameOffsets.GameMode) == GameOffsets.GameModePendingLoad)
@@ -260,13 +271,13 @@ internal sealed class RebuildLoader
 
     /// <summary>While a requested startup load hasn't arrived, on the ticks with no game yet. The copyright screen and
     /// the save dialog check the slot several times a second, so a slot still set after
-    /// <see cref="LoadTimeoutTicks"/> is put back and the request given up. A slot the game has taken is left to
+    /// <see cref="StartupLoadTimeoutTicks"/> is put back and the request given up. A slot the game has taken is left to
     /// arrive: <see cref="CheckLoadRequest"/> sees it if the game starts without it.</summary>
     private void CheckStartupLoadRequest()
     {
         if (StartupScreensSlotAddress() is not { } slot || _ctx.Mem.ReadInt32(slot) != SaveSlot)
             return;
-        if (++_loadWaitTicks < LoadTimeoutTicks)
+        if (++_loadWaitTicks < StartupLoadTimeoutTicks)
             return;
         _ctx.Mem.WriteInt32(slot, -1);
         GiveUpLoad("the game's startup screens didn't load it in time");
