@@ -101,15 +101,12 @@ internal sealed class SavelessSync
         _ctx.Report.AppendLog("Saveless: capture starts once the intro reaches the Embarkation Lobby");
     }
 
-    /// <summary>The game rebuilt its tree, or the client saw a new project. <paramref name="rebuildLoaded"/>: whether
-    /// <see cref="RebuildLoader"/> had asked for a load, so this tree is the rebuild.</summary>
+    /// <summary>The game finished a load, or the client saw its project change. <paramref name="rebuildLoaded"/>:
+    /// whether <see cref="RebuildLoader"/> had asked for a load, so this tree is the rebuild. Any other tree stops
+    /// capture: the target belonged to the game it replaced.</summary>
     public void OnTreeReloaded(bool rebuildLoaded)
     {
-        _leaverAddr = null;
-        _beamBridgeAddr = null;
-        _generationMarked = false;
-        _resumeChecked = false;
-        _lastRoom = null;
+        ForgetTreeAddresses();
         if (rebuildLoaded && _expected is { } expected)
         {
             _expected = null;
@@ -118,11 +115,20 @@ internal sealed class SavelessSync
             return;
         }
         _expected = null;
-
-        // The project-change pass on the tick after the rebuild loaded.
-        if (_target is not null && _boundProject is null)
-            return;
         Stop(_target is null ? null : "the game loaded something else");
+    }
+
+    /// <summary>The client found the game's project for the first time since attaching, as on the tick after a
+    /// startup rebuild loads. Nothing was loaded by this, so the target and a pending rebuild both stay.</summary>
+    public void OnProjectFound() => ForgetTreeAddresses();
+
+    private void ForgetTreeAddresses()
+    {
+        _leaverAddr = null;
+        _beamBridgeAddr = null;
+        _generationMarked = false;
+        _resumeChecked = false;
+        _lastRoom = null;
     }
 
     /// <summary>Stops capturing, as on detaching.</summary>

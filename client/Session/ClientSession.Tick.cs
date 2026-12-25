@@ -2,10 +2,10 @@ namespace StarshipTitanicAp;
 
 internal sealed partial class ClientSession
 {
-    /// <summary>Handles the game rebuilding its object tree (a save was loaded while attached): clears every address
-    /// and spoof state cached against the old tree, forgets the player's room, and resets the save/seed guard to
-    /// Unverified.</summary>
-    private void HandleTreeReloaded()
+    /// <summary>Handles the game rebuilding its object tree (a save was loaded while attached), or the client finding
+    /// the game's project for the first time (<paramref name="firstProject"/>): clears every address and spoof state
+    /// cached against the old tree, forgets the player's room, and resets the save/seed guard to Unverified.</summary>
+    private void HandleTreeReloaded(bool firstProject = false)
     {
         _ctx.InventoryRoom = null;
         _ctx.MailManRoom = null;
@@ -22,8 +22,17 @@ internal sealed partial class ClientSession
         _itemSync.Reset(); // pending unrestores and the eaten Magazine were tracked against the old tree
         _classSync.Reset(); // the load overwrote PassengerClass and the glyphs, along with any spoof on them
         _parrotHuntSync.Reset(); // CarryParrot was rebuilt with the tree
-        _savelessSync.OnTreeReloaded(_rebuildLoader.IsLoadRequested); // before the loader forgets its request
-        _rebuildLoader.Reset();
+        if (firstProject)
+        {
+            // Nothing was loaded by this, so the rebuild's handover is left alone: at startup the rebuild may still
+            // be loading, and its finished load is what starts capture.
+            _savelessSync.OnProjectFound();
+        }
+        else
+        {
+            _savelessSync.OnTreeReloaded(_rebuildLoader.IsLoadRequested); // before the loader forgets its request
+            _rebuildLoader.Reset();
+        }
         _movers = null; // scanned from the old tree
         _conversationsAddrShown = false;
         _saveSeedGuard.Reset();
@@ -134,7 +143,7 @@ internal sealed partial class ClientSession
         if (liveProject != _ctx.Project)
         {
             // Normally only the first non-null read after attaching.
-            HandleTreeReloaded();
+            HandleTreeReloaded(firstProject: _ctx.Project is null);
             _ctx.Project = liveProject;
             ReportAddress("_project", _ctx.Project);
         }
