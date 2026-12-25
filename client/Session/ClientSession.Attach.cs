@@ -84,7 +84,7 @@ internal sealed partial class ClientSession
             ? "Take over the save-load hook an earlier client left (detection, and refusing real loads and saves)"
             : "Install save-load hook (detection, and refusing real loads and saves)");
         if (!saveLoadHookOk)
-            AppendServerLog("CLIENT: Couldn't protect your saved games in this game, so the client won't sync it. If an older version of the client was attached to this game, restart the game. Otherwise, check it's the supported ScummVM 2.9.1");
+            AppendServerLog("CLIENT: Couldn't protect your saved games in this game, so the client won't sync it. If the client closed without detaching, or an older version was attached to this game, restart the game. Otherwise, check it's the supported ScummVM 2.9.1");
     }
 
     /// <summary>Installs the room assignment lock unless the seed leaves staterooms vanilla. Re-run once slot data

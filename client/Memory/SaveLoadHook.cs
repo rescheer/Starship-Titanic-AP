@@ -21,7 +21,8 @@ namespace StarshipTitanicAp;
 /// like a load in flight.
 ///
 /// Installed all or nothing: the client syncs no game it can't protect the saves of. A client that finds the detours
-/// an earlier one left (held on detaching, or left as they were when it died) takes them over.
+/// an earlier one left on detaching (held, or released since) takes them over. Detours a client left when it died,
+/// still Attached, aren't: its other hooks are still in the game too, so the game has to restart.
 ///
 /// All three stolen prologues are checked byte-for-byte against the expected ScummVM 2.9.1 build before patching.</summary>
 public static class SaveLoadHook
@@ -146,8 +147,9 @@ public static class SaveLoadHook
         return true;
     }
 
-    /// <summary>Takes over detours an earlier client left, if all three are exactly what this client would build
-    /// around one mailbox, and sets them back to Attached. Anything else (another build's stubs, or a mix) fails.</summary>
+    /// <summary>Takes over detours an earlier client left on detaching, if all three are exactly what this client would
+    /// build around one mailbox, and sets them back to Attached. Anything else fails: another build's stubs, a mix, or
+    /// detours still Attached, left by a client that died.</summary>
     private static bool TryAdopt(MemoryReader mem, long loadGameAddr, long postLoadAddr, long saveGameAddr)
     {
         if (ReadDetourTarget(mem, loadGameAddr, LoadGameExpectedBytes.Length) is not { } loadGameStubAddr
@@ -168,12 +170,15 @@ public static class SaveLoadHook
             || !HasBytes(mem, saveGameStubAddr, BuildSaveGameStub(mailboxAddr, saveGameAddr)))
             return false;
 
+        // Still Attached: the earlier client died without detaching, which also left its other hooks in the game,
+        // where no client can install them again. Taking this one over would let syncing run without them (calls
+        // into the game on a remote thread, among others), so the game has to restart, as before.
+        byte[]? mailbox = mem.ReadBytes(mailboxAddr, MailboxTotalSize);
+        if (mailbox is null || BitConverter.ToInt32(mailbox, ModeOffset) == ModeAttached)
+            return false;
         if (!mem.WriteInt32(mailboxAddr + ModeOffset, ModeAttached))
             return false;
         // Counted from where the earlier client left off, so its loads and refusals aren't reported again.
-        byte[]? mailbox = mem.ReadBytes(mailboxAddr, MailboxTotalSize);
-        if (mailbox is null)
-            return false;
 
         Remember(mem, loadGameAddr, postLoadAddr, saveGameAddr, loadGameStubAddr, postLoadStubAddr, saveGameStubAddr,
             mailboxAddr, mailbox);
