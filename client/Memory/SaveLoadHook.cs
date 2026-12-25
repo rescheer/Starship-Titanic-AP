@@ -1,22 +1,27 @@
 namespace StarshipTitanicAp;
 
 /// <summary>Detects in-process save loads, which swap out the object tree under the same CProjectItem/CGameManager,
-/// and keeps the player's own saves out of reach while the client is attached.
+/// and keeps the player's own saves out of reach of the slot's game.
 ///
-/// Three detours, each writing to a remote mailbox:
-///   loadGame entry  -> refuses any slot but -1 (new game) and the rebuild's slot, else bumps [mailbox+0] "loads
-///                      started" and runs the real function. A refused startup load (the startup save dialog, or
-///                      ScummVM's launcher) becomes a new game, as there's no game to go back to, and bumps
-///                      [mailbox+12]; a refused mid-game load returns at once, leaving the game as it was, and bumps
-///                      [mailbox+16].
-///   postLoad entry  -> [mailbox+4] "loads finished" (the new tree is fully re-parented by this point)
-///   saveGame entry  -> refuses every save: writes the slot to [mailbox+24] and the caller's return address to
-///                      [mailbox+32], bumps [mailbox+20] and returns.
+/// Three detours, each writing to a remote mailbox. What they do depends on the mode at [mailbox+8]:
+///   Attached (a client is attached):
+///     loadGame entry -> refuses any slot but -1 (new game) and the rebuild's slot, else bumps [mailbox+0] "loads
+///                       started" and runs the real function. A refused startup load (the startup save dialog, or
+///                       ScummVM's launcher) becomes a new game, as there's no game to go back to, and bumps
+///                       [mailbox+12]; a refused mid-game load returns at once, leaving the game as it was, and bumps
+///                       [mailbox+16].
+///     saveGame entry -> refuses every save: writes the slot to [mailbox+24] and the caller's return address to
+///                       [mailbox+32], bumps [mailbox+20] and returns.
+///   Held (the client detached, leaving the slot's game running): every load runs, and saves are refused as above.
+///                       A load of any slot but the rebuild's replaces the slot's game, so it switches to Released.
+///   Released: every load and save runs.
+///   postLoad entry   -> [mailbox+4] "loads finished" (the new tree is fully re-parented by this point), in every mode.
 /// started > finished means a load is mid-flight and the tree must not be touched; a change in finished means
 /// every cached address must be dropped and re-resolved. A refused load never bumps "started", so it can't look
 /// like a load in flight.
 ///
-/// Installed all or nothing: the client syncs no game it can't protect the saves of.
+/// Installed all or nothing: the client syncs no game it can't protect the saves of. A client that finds the detours
+/// an earlier one left (held on detaching, or left as they were when it died) takes them over.
 ///
 /// All three stolen prologues are checked byte-for-byte against the expected ScummVM 2.9.1 build before patching.</summary>
 public static class SaveLoadHook
@@ -38,17 +43,24 @@ public static class SaveLoadHook
         0x41, 0x54, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8D, 0x15, 0x03, 0xF3, 0xFF, 0xFF, 0x48, 0x8B, 0x01,
     };
 
-    /// <summary>The only slots a load may use while the hook is installed: a new game, and the rebuild.</summary>
+    /// <summary>The only slots a load may use while a client is attached: a new game, and the rebuild.</summary>
     private const int NewGameSlot = -1;
+
+    private const int ModeAttached = 0;
+    private const int ModeHeld = 1;
+    private const int ModeReleased = 2;
 
     private const int LoadsStartedOffset = 0;
     private const int LoadsFinishedOffset = 4;
+    private const int ModeOffset = 8;
     private const int StartupLoadsReplacedOffset = 12;
     private const int LoadsRefusedOffset = 16;
     private const int SavesRefusedOffset = 20;
     private const int LastRefusedSaveSlotOffset = 24;
     private const int LastRefusedSaveCallerOffset = 32;
     private const int MailboxTotalSize = 40;
+
+    private const int DetourJumpLength = 14;
 
     private static bool _installed;
     private static long _loadGameAddr;
@@ -66,8 +78,10 @@ public static class SaveLoadHook
 
     public static bool IsInstalled => _installed;
 
-    public static bool Install(MemoryReader mem)
+    /// <summary>Installs the detours, or takes over the ones an earlier client left (<paramref name="adopted"/>).</summary>
+    public static bool Install(MemoryReader mem, out bool adopted)
     {
+        adopted = false;
         if (_installed)
             return true;
         if (!mem.IsAttached)
@@ -80,7 +94,10 @@ public static class SaveLoadHook
         if (!HasBytes(mem, loadGameAddr, LoadGameExpectedBytes)
             || !HasBytes(mem, postLoadAddr, PostLoadExpectedBytes)
             || !HasBytes(mem, saveGameAddr, SaveGameExpectedBytes))
-            return false;
+        {
+            adopted = TryAdopt(mem, loadGameAddr, postLoadAddr, saveGameAddr);
+            return adopted;
+        }
 
         var allocated = new List<long>();
         long Allocate(byte[] bytes)
@@ -97,7 +114,7 @@ public static class SaveLoadHook
             return false;
         }
 
-        long mailboxAddr = Allocate(new byte[MailboxTotalSize]);
+        long mailboxAddr = Allocate(new byte[MailboxTotalSize]); // all zero: Attached, nothing counted
         if (mailboxAddr == 0)
             return Fail();
 
@@ -105,7 +122,7 @@ public static class SaveLoadHook
             mem.ModuleBase + GameOffsets.LoadGameStartupReturn));
         long postLoadStubAddr = Allocate(BuildPostLoadStub(mailboxAddr, postLoadAddr,
             mem.ModuleBase + GameOffsets.ProjectPostLoadLeaTarget));
-        long saveGameStubAddr = Allocate(BuildSaveGameStub(mailboxAddr));
+        long saveGameStubAddr = Allocate(BuildSaveGameStub(mailboxAddr, saveGameAddr));
         if (loadGameStubAddr == 0 || postLoadStubAddr == 0 || saveGameStubAddr == 0)
             return Fail();
 
@@ -124,6 +141,48 @@ public static class SaveLoadHook
             return Fail();
         }
 
+        Remember(mem, loadGameAddr, postLoadAddr, saveGameAddr, loadGameStubAddr, postLoadStubAddr, saveGameStubAddr,
+            mailboxAddr, new byte[MailboxTotalSize]);
+        return true;
+    }
+
+    /// <summary>Takes over detours an earlier client left, if all three are exactly what this client would build
+    /// around one mailbox, and sets them back to Attached. Anything else (another build's stubs, or a mix) fails.</summary>
+    private static bool TryAdopt(MemoryReader mem, long loadGameAddr, long postLoadAddr, long saveGameAddr)
+    {
+        if (ReadDetourTarget(mem, loadGameAddr, LoadGameExpectedBytes.Length) is not { } loadGameStubAddr
+            || ReadDetourTarget(mem, postLoadAddr, PostLoadExpectedBytes.Length) is not { } postLoadStubAddr
+            || ReadDetourTarget(mem, saveGameAddr, SaveGameExpectedBytes.Length) is not { } saveGameStubAddr)
+            return false;
+
+        // The load stub opens with mov r10, imm64: the mailbox.
+        byte[]? head = mem.ReadBytes(loadGameStubAddr, 10);
+        if (head is not [0x49, 0xBA, ..])
+            return false;
+        long mailboxAddr = BitConverter.ToInt64(head, 2);
+
+        if (!HasBytes(mem, loadGameStubAddr,
+                BuildLoadGameStub(mailboxAddr, loadGameAddr, mem.ModuleBase + GameOffsets.LoadGameStartupReturn))
+            || !HasBytes(mem, postLoadStubAddr,
+                BuildPostLoadStub(mailboxAddr, postLoadAddr, mem.ModuleBase + GameOffsets.ProjectPostLoadLeaTarget))
+            || !HasBytes(mem, saveGameStubAddr, BuildSaveGameStub(mailboxAddr, saveGameAddr)))
+            return false;
+
+        if (!mem.WriteInt32(mailboxAddr + ModeOffset, ModeAttached))
+            return false;
+        // Counted from where the earlier client left off, so its loads and refusals aren't reported again.
+        byte[]? mailbox = mem.ReadBytes(mailboxAddr, MailboxTotalSize);
+        if (mailbox is null)
+            return false;
+
+        Remember(mem, loadGameAddr, postLoadAddr, saveGameAddr, loadGameStubAddr, postLoadStubAddr, saveGameStubAddr,
+            mailboxAddr, mailbox);
+        return true;
+    }
+
+    private static void Remember(MemoryReader mem, long loadGameAddr, long postLoadAddr, long saveGameAddr,
+        long loadGameStubAddr, long postLoadStubAddr, long saveGameStubAddr, long mailboxAddr, byte[] mailbox)
+    {
         _installed = true;
         _loadGameAddr = loadGameAddr;
         _postLoadAddr = postLoadAddr;
@@ -133,13 +192,30 @@ public static class SaveLoadHook
         _saveGameStubAddr = saveGameStubAddr;
         _mailboxAddr = mailboxAddr;
         _moduleBase = mem.ModuleBase;
+        _lastSeenFinished = BitConverter.ToInt32(mailbox, LoadsFinishedOffset);
+        _lastSeenStartupReplaced = BitConverter.ToInt32(mailbox, StartupLoadsReplacedOffset);
+        _lastSeenLoadsRefused = BitConverter.ToInt32(mailbox, LoadsRefusedOffset);
+        _lastSeenSavesRefused = BitConverter.ToInt32(mailbox, SavesRefusedOffset);
+    }
+
+    private static void Forget()
+    {
+        _installed = false;
+        _loadGameAddr = 0;
+        _postLoadAddr = 0;
+        _saveGameAddr = 0;
+        _loadGameStubAddr = 0;
+        _postLoadStubAddr = 0;
+        _saveGameStubAddr = 0;
+        _mailboxAddr = 0;
+        _moduleBase = 0;
         _lastSeenFinished = 0;
         _lastSeenStartupReplaced = 0;
         _lastSeenLoadsRefused = 0;
         _lastSeenSavesRefused = 0;
-        return true;
     }
 
+    /// <summary>Restores all three functions and frees the stubs.</summary>
     public static bool Uninstall(MemoryReader mem)
     {
         if (!_installed)
@@ -154,20 +230,20 @@ public static class SaveLoadHook
         RemoteCaller.FreeRemoteMemory(mem, _saveGameStubAddr);
         RemoteCaller.FreeRemoteMemory(mem, _mailboxAddr);
 
-        _installed = false;
-        _loadGameAddr = 0;
-        _postLoadAddr = 0;
-        _saveGameAddr = 0;
-        _loadGameStubAddr = 0;
-        _postLoadStubAddr = 0;
-        _saveGameStubAddr = 0;
-        _mailboxAddr = 0;
-        _moduleBase = 0;
-        _lastSeenFinished = 0;
-        _lastSeenStartupReplaced = 0;
-        _lastSeenLoadsRefused = 0;
-        _lastSeenSavesRefused = 0;
+        Forget();
         return restored;
+    }
+
+    /// <summary>For detaching while the slot's game runs: leaves the detours in the game, with loads allowed and saves
+    /// still refused until a load replaces the slot's game, so the player's saves can't take it in the meantime. The
+    /// next client takes the detours over. False if the mode couldn't be set, which leaves loads refused too.</summary>
+    public static bool Hold(MemoryReader mem)
+    {
+        if (!_installed)
+            return false;
+        bool held = mem.WriteInt32(_mailboxAddr + ModeOffset, ModeHeld);
+        Forget();
+        return held;
     }
 
     public enum LoadState { Idle, Loading, JustLoaded }
@@ -195,8 +271,8 @@ public static class SaveLoadHook
         return started > finished ? LoadState.Loading : LoadState.Idle;
     }
 
-    /// <summary>What the hook refused since the last call. <see cref="AutosavesRefused"/> is the part of
-    /// <see cref="SavesRefused"/> that ScummVM's autosave made, as far as the last refusal tells.</summary>
+    /// <summary>What the hook refused since the last call. <see cref="LastSaveWasAutosave"/> says whether the last
+    /// refused save was ScummVM's autosave.</summary>
     public readonly record struct Refusals(int StartupLoadsReplaced, int LoadsRefused, int SavesRefused, bool LastSaveWasAutosave)
     {
         public bool Any => StartupLoadsReplaced > 0 || LoadsRefused > 0 || SavesRefused > 0;
@@ -250,9 +326,19 @@ public static class SaveLoadHook
         byte[] detour = new byte[length];
         detour[0] = 0xFF; detour[1] = 0x25; // jmp qword ptr [rip+0]
         BitConverter.GetBytes(stubAddr).CopyTo(detour, 6);
-        for (int i = 14; i < length; i++)
+        for (int i = DetourJumpLength; i < length; i++)
             detour[i] = 0x90;
         return detour;
+    }
+
+    /// <summary>Where a detour <see cref="BuildDetour"/> made jumps, or null if the bytes aren't one.</summary>
+    private static long? ReadDetourTarget(MemoryReader mem, long addr, int length)
+    {
+        byte[]? bytes = mem.ReadBytes(addr, length);
+        if (bytes is null)
+            return null;
+        long target = BitConverter.ToInt64(bytes, 6);
+        return target != 0 && bytes.AsSpan().SequenceEqual(BuildDetour(target, length)) ? target : null;
     }
 
     /// <summary>mov r10, imm64 (the mailbox) - r10 and r11 are volatile and unused at all three function entries.</summary>
@@ -270,6 +356,10 @@ public static class SaveLoadHook
         else
             b.AddRange(new byte[] { 0x41, 0xFF, 0x42, (byte)offset });
     }
+
+    /// <summary>cmp dword ptr [r10 + 8], mode</summary>
+    private static void AppendCompareMode(List<byte> b, int mode) =>
+        b.AddRange(new byte[] { 0x41, 0x83, 0x7A, ModeOffset, (byte)mode });
 
     private static void AppendJmpAbsolute(List<byte> b, long target)
     {
@@ -300,6 +390,9 @@ public static class SaveLoadHook
         var b = new List<byte>();
         AppendLoadMailbox(b, mailboxAddr);
 
+        AppendCompareMode(b, ModeAttached);
+        int toDetached = AppendShortJump(b, Jne);
+
         b.AddRange(new byte[] { 0x83, 0xFA, unchecked((byte)NewGameSlot) });   // cmp edx, -1
         int toPassNewGame = AppendShortJump(b, Je);
         b.AddRange(new byte[] { 0x83, 0xFA, (byte)RebuildLoader.SaveSlot });    // cmp edx, 100
@@ -320,9 +413,17 @@ public static class SaveLoadHook
         AppendIncrement(b, LoadsRefusedOffset);
         b.Add(0xC3);                                                            // ret
 
+        // Held or Released: the load runs. Unless it's the rebuild, it replaces the slot's game, so saves are free.
+        BindHere(b, toDetached);
+        b.AddRange(new byte[] { 0x83, 0xFA, (byte)RebuildLoader.SaveSlot });    // cmp edx, 100
+        int toPassDetachedRebuild = AppendShortJump(b, Je);
+        b.AddRange(new byte[] { 0x41, 0xC7, 0x42, ModeOffset });                // mov dword [r10+8], Released
+        b.AddRange(BitConverter.GetBytes(ModeReleased));
+
         BindHere(b, toPassNewGame);
         BindHere(b, toPassRebuild);
         BindHere(b, toPassReplaced);
+        BindHere(b, toPassDetachedRebuild);
         AppendIncrement(b, LoadsStartedOffset);
         b.AddRange(LoadGameExpectedBytes); // replay the real prologue
         AppendJmpAbsolute(b, loadGameAddr + LoadGameExpectedBytes.Length);
@@ -337,7 +438,7 @@ public static class SaveLoadHook
 
         b.AddRange(new byte[] { 0x41, 0x54 });             // push r12
         b.AddRange(new byte[] { 0x48, 0x83, 0xEC, 0x20 }); // sub rsp, 0x20
-        b.AddRange(new byte[] { 0x48, 0xBA });             // mov rdx, imm64 (was lea rdx,[rip-0xCFD])
+        b.AddRange(new byte[] { 0x48, 0xBA });             // mov rdx, imm64 (replaces the RIP-relative lea)
         b.AddRange(BitConverter.GetBytes(leaTarget));
         b.AddRange(new byte[] { 0x48, 0x8B, 0x01 });       // mov rax, [rcx]
 
@@ -345,16 +446,25 @@ public static class SaveLoadHook
         return b.ToArray();
     }
 
-    /// <summary>Refuses the save outright: saveGame returns nothing, and neither caller looks at the file.</summary>
-    internal static byte[] BuildSaveGameStub(long mailboxAddr)
+    /// <summary>Refuses the save outright unless the mode is Released: saveGame returns nothing, and neither caller
+    /// looks at the file.</summary>
+    internal static byte[] BuildSaveGameStub(long mailboxAddr, long saveGameAddr)
     {
+        const byte Je = 0x74;
         var b = new List<byte>();
         AppendLoadMailbox(b, mailboxAddr);
+        AppendCompareMode(b, ModeReleased);
+        int toPass = AppendShortJump(b, Je);
+
         b.AddRange(new byte[] { 0x41, 0x89, 0x52, LastRefusedSaveSlotOffset });   // mov [r10+24], edx
         b.AddRange(new byte[] { 0x4C, 0x8B, 0x1C, 0x24 });                       // mov r11, [rsp]
         b.AddRange(new byte[] { 0x4D, 0x89, 0x5A, LastRefusedSaveCallerOffset }); // mov [r10+32], r11
         AppendIncrement(b, SavesRefusedOffset); // last, so the slot and caller are there when the count moves
         b.Add(0xC3);                                                             // ret
+
+        BindHere(b, toPass);
+        b.AddRange(SaveGameExpectedBytes); // replay the real prologue
+        AppendJmpAbsolute(b, saveGameAddr + SaveGameExpectedBytes.Length);
         return b.ToArray();
     }
 }

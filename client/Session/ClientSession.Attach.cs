@@ -82,10 +82,12 @@ internal sealed partial class ClientSession
         ReportAction(BarbotPureePatch.Install(_mem), "Install Barbot puret answer fix");
         SyncDeskBotClassHook();
 
-        bool saveLoadHookOk = SaveLoadHook.Install(_mem);
-        ReportAction(saveLoadHookOk, "Install save-load hook (detection, and refusing real loads and saves)");
+        bool saveLoadHookOk = SaveLoadHook.Install(_mem, out bool adopted);
+        ReportAction(saveLoadHookOk, adopted
+            ? "Take over the save-load hook an earlier client left (detection, and refusing real loads and saves)"
+            : "Install save-load hook (detection, and refusing real loads and saves)");
         if (!saveLoadHookOk)
-            AppendServerLog("CLIENT: Couldn't protect your saved games in this game, so the client won't sync it. If the client closed without detaching, restart the game. Otherwise, check it's the supported ScummVM 2.9.1");
+            AppendServerLog("CLIENT: Couldn't protect your saved games in this game, so the client won't sync it. If an older version of the client was attached to this game, restart the game. Otherwise, check it's the supported ScummVM 2.9.1");
     }
 
     /// <summary>Installs the room assignment lock unless the seed leaves staterooms vanilla. Re-run once slot data
@@ -236,11 +238,35 @@ internal sealed partial class ClientSession
         }
         if (SaveLoadHook.IsInstalled)
         {
-            SaveLoadHook.Uninstall(_mem);
+            ReleaseSaveLoadHook();
         }
-        if (GameThreadHook.IsInstalled)
+        if (GameThreadHook.IsInstalled) // last: the PET message above may need it
         {
             GameThreadHook.Uninstall(_mem);
+        }
+    }
+
+    /// <summary>Uninstalls <see cref="SaveLoadHook"/>, unless the game in the window is the slot's (being captured, or
+    /// about to load the rebuild). Saved, it would land in the player's own slots, and ScummVM's autosave would
+    /// overwrite theirs with it. So the hook stays, refusing saves until a load replaces the slot's game, and the next
+    /// client takes it over.</summary>
+    private void ReleaseSaveLoadHook()
+    {
+        bool slotsGame = _savelessSync.IsCapturing || _rebuildLoader.IsLoadRequested;
+        if (!slotsGame || _mem.HasProcessExited())
+        {
+            SaveLoadHook.Uninstall(_mem);
+            return;
+        }
+
+        if (SaveLoadHook.Hold(_mem))
+        {
+            AppendLog("SaveLoadHook: left in the game, refusing saves until it loads another game");
+            _ctx.ShowPetMessage("AP: Client detached. Saving stays off for this slot's game until you load another or restart.");
+        }
+        else
+        {
+            AppendLog("SaveLoadHook: couldn't hand the hook over to the game - loads and saves stay refused until it restarts");
         }
     }
 
