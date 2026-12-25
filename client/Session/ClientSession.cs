@@ -169,6 +169,13 @@ internal sealed partial class ClientSession : IDisposable, ISessionReporter
     /// <summary>Items were moved around in the game tree; any item listing is stale.</summary>
     internal event Action? ItemsChanged;
 
+    /// <summary>A load replaced the game tree, so every item address read before it is freed memory. Nothing may be
+    /// read from the tree yet: <see cref="ItemsChanged"/> follows once the new tree's PET is resolved.</summary>
+    internal event Action? TreeReloaded;
+
+    /// <summary>Set by a tree reload, until the new tree's PET is resolved and <see cref="ItemsChanged"/> raised.</summary>
+    private bool _itemsRefreshPending;
+
     /// <summary>The mail system's contents changed. Null while CMailMan isn't resolved.</summary>
     internal event Action<List<GameState.MailItem>?>? MailChanged;
 

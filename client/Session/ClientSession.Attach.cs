@@ -288,6 +288,7 @@ internal sealed partial class ClientSession
         _movers = null;
         _conversationsAddrShown = false;
         _pendingVanillaRoomAssignmentClass = null;
+        _itemsRefreshPending = false;
         _parrotHuntSync.Reset();
         _rebuildLoader.Reset(detaching: true);
         _savelessSync.Stop("the client detached");

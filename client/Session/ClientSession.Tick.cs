@@ -40,6 +40,8 @@ internal sealed partial class ClientSession
         ReportAddress("Player Inventory (CPetControl)", null);
         ReportAddress("Conversations (CPetConversations)", null);
         RoomNodeViewChanged?.Invoke(null, "save loaded"); // so the main window clears its highlight before the new room is read
+        _itemsRefreshPending = true;
+        TreeReloaded?.Invoke();
     }
 
     /// <summary>Has nothing to do with the game, so it runs while detached too. The library has no event for its hint
@@ -156,6 +158,11 @@ internal sealed partial class ClientSession
             }
             if (_ctx.MailManRoom is null)
                 _ctx.MailManRoom = GameState.FindMailManRoom(_mem, _ctx.Project.Value);
+            if (_itemsRefreshPending && _ctx.InventoryRoom is not null)
+            {
+                _itemsRefreshPending = false;
+                NotifyItemsChanged();
+            }
         }
 
         // --- Read-only display refresh: runs regardless of the save/seed guard below. Tracks _lastDisplayedRnv,

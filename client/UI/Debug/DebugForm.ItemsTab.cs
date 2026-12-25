@@ -272,7 +272,24 @@ public sealed partial class DebugForm
         ListViewItem selected = _lvInventory.SelectedItems[0];
         long itemAddr = (long)selected.Tag!;
         var form = new ItemFieldsForm(_session.Memory, itemAddr, selected.Text);
+        _fieldsForms.Add(form);
+        form.FormClosed += (_, _) => _fieldsForms.Remove(form);
         form.Show(this);
+    }
+
+    /// <summary>Open field viewers, closed when a load frees the items they read.</summary>
+    private readonly List<ItemFieldsForm> _fieldsForms = new();
+
+    /// <summary>Handles ClientSession.TreeReloaded: every address listed here was freed with the old tree, and moving
+    /// one of them would write into freed memory (which crashed the game once). The lists empty until the session's
+    /// ItemsChanged and MailChanged refill them from the new tree.</summary>
+    private void OnTreeReloaded()
+    {
+        _lvInventory.Items.Clear();
+        _lblAllItemsStatus.Text = "Save loaded - waiting for the new game";
+        _lvMail.Items.Clear();
+        foreach (ItemFieldsForm form in _fieldsForms.ToList())
+            form.Close();
     }
 
     /// <summary>Friendly label for an item's current parent.</summary>

@@ -38,6 +38,7 @@ public sealed partial class DebugForm : Form
         _session.ApStateChanged += OnApStateChanged;
         _session.PendingChecksChanged += UpdatePendingChecksLabel;
         _session.ItemsChanged += DoRefreshAllItems;
+        _session.TreeReloaded += OnTreeReloaded;
         _session.MailChanged += OnMailChanged;
         _session.RoomNodeViewChanged += OnRoomNodeViewChanged;
         _session.RoomFlagsChanged += flags => _lblCurrentLocation.Text = FormatCurrentLocation(flags);
