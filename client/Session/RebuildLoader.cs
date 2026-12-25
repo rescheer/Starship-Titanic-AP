@@ -399,7 +399,7 @@ internal sealed class RebuildLoader
             return false;
         }
 
-        return BuildAndLoad(gameManager, target, new RebuildInput(stored.Items, stored.Position, passengerClass, PriorClass: null),
+        return BuildAndLoad(gameManager, target, new RebuildInput(stored.Items, stored.Position, passengerClass, PriorClass: null, stored.Staterooms),
             stored.IsEmpty);
     }
 

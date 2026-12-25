@@ -4,11 +4,13 @@ namespace StarshipTitanicAp;
 /// <see cref="ClassSync"/> works it out from items and checks.</summary>
 /// <param name="Position">Where the player starts. Null keeps the Skip Intro save's, the Embarkation Lobby.</param>
 /// <param name="PriorClass">Null keeps the Skip Intro save's.</param>
+/// <param name="Staterooms">The PET's room glyphs. Null or empty keeps the Skip Intro save's, which has none.</param>
 internal sealed record RebuildInput(
     IReadOnlyDictionary<string, StoredItem> Items,
     StoredPosition? Position,
     int PassengerClass,
-    int? PriorClass);
+    int? PriorClass,
+    IReadOnlyList<StoredRoomGlyph>? Staterooms = null);
 
 /// <summary>Builds the save a connected game runs: the Skip Intro save, with the stored state applied.</summary>
 internal static class SavelessRebuild
@@ -87,6 +89,9 @@ internal static class SavelessRebuild
                     door.SetOwnString(FirstClassExitView, first);
             }
         }
+        // After the location fields, which are counted back past the glyphs.
+        if (input.Staterooms is { Count: > 0 } rooms)
+            WriteRoomGlyphs(inventory, rooms);
         tree.GameState = state;
 
         return unknown;
@@ -121,6 +126,17 @@ internal static class SavelessRebuild
         pet.SetOwnNumber(PetRoomOnFloor, p.RoomOnFloor);
         pet.SetOwnNumber(PetSublevel, p.Sublevel);
         pet.SetOwnNumber(PetWellEntry, p.WellEntry);
+    }
+
+    private static void WriteRoomGlyphs(SaveObject pet, IReadOnlyList<StoredRoomGlyph> rooms)
+    {
+        if (pet.GetOwnNumber(PetRoomGlyphCount) != 0)
+            throw new InvalidDataException("The PET's rooms area isn't where the rebuild expects it");
+        if (rooms.Count > SavelessState.MaxRoomGlyphs)
+            throw new ArgumentOutOfRangeException(nameof(rooms), $"{rooms.Count} room glyphs");
+        // CPetRoomsGlyphs::saveGlyphs: the count, then each glyph's _roomFlags and _mode.
+        pet.SetOwnNumber(PetRoomGlyphCount, rooms.Count);
+        pet.InsertOwnNumbers(PetRoomGlyphCount, rooms.SelectMany(r => new[] { unchecked((int)r.RoomFlags), r.Mode }).ToList());
     }
 
     /// <summary>The one game object with an item's name. Names alone are how the live client finds items.</summary>

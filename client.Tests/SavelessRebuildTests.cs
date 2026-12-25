@@ -127,6 +127,41 @@ public sealed class SavelessRebuildTests : IDisposable
         return output.ToString();
     }
 
+    /// <summary>The glyphs go in the PET's block as <c>CPetRoomsGlyphs::saveGlyphs</c> writes them, between the count
+    /// and the location code, laid out as in a real save with three rooms.</summary>
+    [Fact]
+    public void WritesTheStaterooms()
+    {
+        StoredRoomGlyph[] rooms = [new(256018, 2), new(452104, 2), new(380930, 1)];
+        byte[] newGame = NewGame();
+        (byte[] file, _) = SavelessRebuild.Build(newGame, SeedTag, Scenario with { Staterooms = rooms });
+
+        SaveTree tree = SaveTree.ReadFile(file);
+        SaveObject pet = tree.Objects.Single(o => o.ClassName == "CPetControl");
+        Assert.Equal([3, 256018, 2, 452104, 2, 380930, 1, 188418, 0, 20, 1, 3, 1, 1],
+            Enumerable.Range(5, 14).Reverse().Select(pet.GetOwnNumber));
+
+        // Only those 6 lines are new, and the count changed. Nothing else in the file moved.
+        SaveTree without = SaveTree.ReadFile(SavelessRebuild.Build(newGame, SeedTag, Scenario).File);
+        SaveObject before = without.Objects.Single(o => o.ClassName == "CPetControl");
+        string[] a = BlockText(before).Split('\n'), b = BlockText(pet).Split('\n');
+        Assert.Equal(a.Length + 6, b.Length);
+        Assert.Equal(without.Dump().Split('\n').Length, tree.Dump().Split('\n').Length);
+        Assert.Equal(without.Find("Lemon").Unused4, tree.Find("Lemon").Unused4);
+
+        string path = Path.Combine(_copies.FullName, "titanic-win.100");
+        File.WriteAllBytes(path, file);
+        Assert.Equal(tree.Dump(), SaveTreeGameFileTests.PythonDump(path));
+    }
+
+    [Fact]
+    public void NoStateroomsKeepsTheBaseSaves()
+    {
+        byte[] newGame = NewGame();
+        string plain = SaveTreeGameFileTests.Text(SavelessRebuild.Build(newGame, SeedTag, Scenario).File);
+        Assert.Equal(plain, SaveTreeGameFileTests.Text(SavelessRebuild.Build(newGame, SeedTag, Scenario with { Staterooms = [] }).File));
+    }
+
     [Fact]
     public void ReportsUnknownItemsAndSkipsThem()
     {

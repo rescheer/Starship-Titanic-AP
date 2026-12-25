@@ -532,6 +532,29 @@ public static class GameActions
         }
     }
 
+    /// <summary>Every glyph in CPetRooms::_glyphs, in the list's order, or null if any node or glyph can't be read,
+    /// or the list doesn't end within <paramref name="max"/> glyphs. For storing the list, where
+    /// <see cref="EnumerateGlyphs"/>' skipping would lose a room.</summary>
+    public static List<RoomGlyph>? ReadAllGlyphs(MemoryReader mem, long petControlAddr, int max)
+    {
+        long glyphsAddr = petControlAddr + GameOffsets.PetRoomsOffset + GameOffsets.PetRoomsGlyphsOffset;
+        long sentinel = glyphsAddr + 8;
+        var glyphs = new List<RoomGlyph>();
+
+        long? current = mem.ReadInt64(glyphsAddr + 0x10);
+        while (current is { } node && node != sentinel && node != 0)
+        {
+            if (glyphs.Count == max
+                || mem.ReadInt64(node + 0x10) is not { } addr || addr == 0
+                || mem.ReadInt32(addr + GameOffsets.PetRoomsGlyphRoomFlagsOffset) is not { } roomFlags
+                || mem.ReadInt32(addr + GameOffsets.PetRoomsGlyphModeOffset) is not { } mode)
+                return null;
+            glyphs.Add(new RoomGlyph(addr, unchecked((uint)roomFlags), mode));
+            current = mem.ReadInt64(node + 0x08);
+        }
+        return current is null ? null : glyphs;
+    }
+
     /// <summary>Finds the glyph flagged RGM_PREV_ASSIGNED_ROOM for a specific passenger class (raw value: 1=First,
     /// 2=Second, 3=Third, 4=None - see RoomFlags.Decode's classNum) - i.e. the room that used to be assigned
     /// before a later class upgrade bumped it out, identified by its roomFlags-encoded class.

@@ -224,6 +224,8 @@ internal sealed class SavelessSync
                 MarkDirty("items");
             if (CaptureClass(gameManager) is { } stored && Changed(SavelessState.ClassKey, SavelessState.EncodeClass(stored)))
                 MarkDirty("check-in");
+            if (CaptureStaterooms() is { } rooms && Changed(SavelessState.StateroomsKey, SavelessState.EncodeStaterooms(rooms)))
+                MarkDirty("staterooms");
         }
         if (_ctx.TickCount - _lastBackstop >= BackstopTicks)
         {
@@ -289,6 +291,8 @@ internal sealed class SavelessSync
             values[SavelessState.PositionKey] = SavelessState.EncodePosition(position);
         if (CaptureClass(gameManager) is { } stored)
             values[SavelessState.ClassKey] = SavelessState.EncodeClass(stored);
+        if (CaptureStaterooms() is { } rooms)
+            values[SavelessState.StateroomsKey] = SavelessState.EncodeStaterooms(rooms);
         return values.Where(v => Changed(v.Key, v.Value)).ToDictionary(v => v.Key, v => v.Value, StringComparer.Ordinal);
     }
 
@@ -500,4 +504,15 @@ internal sealed class SavelessSync
 
     private StoredClass? CaptureClass(long gameManager) =>
         _classSync.IsCheckedIn(gameManager) is { } checkedIn ? new StoredClass(checkedIn) : null;
+
+    /// <summary>The PET's room glyphs, with any glyph <see cref="ClassSync"/> is spoofing at its true mode. Null if the
+    /// list can't be read whole, or holds a mode this client doesn't know, keeping what's stored.</summary>
+    private List<StoredRoomGlyph>? CaptureStaterooms()
+    {
+        if (_ctx.InventoryRoom is not { } pet
+            || GameActions.ReadAllGlyphs(_ctx.Mem, pet, SavelessState.MaxRoomGlyphs) is not { } glyphs)
+            return null;
+        var rooms = glyphs.Select(g => new StoredRoomGlyph(g.RoomFlags, _classSync.TrueGlyphMode(g.GlyphAddr, g.Mode))).ToList();
+        return rooms.All(r => r.Mode is >= 0 and <= 2) ? rooms : null;
+    }
 }

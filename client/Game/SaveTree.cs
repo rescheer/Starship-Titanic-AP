@@ -274,7 +274,7 @@ internal sealed class SaveObject
     private const string ResourceKeyLine = "\"Resource Key...\" ";
 
     // The block split on '\n'. It starts "\n{\n" and ends "}\n", so the first line and the last are empty.
-    private readonly string[] _lines;
+    private string[] _lines;
     private readonly List<SaveObject> _children = [];
 
     internal SaveObject(string block)
@@ -307,7 +307,7 @@ internal sealed class SaveObject
 
     /// <summary>Line where <c>CGameObject::save</c> starts, or -1 if this isn't a game object. A class saves its own
     /// fields before its parent's, so a game object's own fields are the lines just before this one.</summary>
-    private int GameObjectStartLine { get; }
+    private int GameObjectStartLine { get; set; }
 
     /// <summary>A number its class saved <paramref name="linesBefore"/> lines before <c>CGameObject::save</c>'s.
     /// Throws InvalidOperationException if this isn't a game object, or the line isn't a number.</summary>
@@ -335,6 +335,21 @@ internal sealed class SaveObject
         _lines[i] = Indent(_lines[i]) + "\"" + Escape(value) + "\" ";
     }
 
+    /// <summary>Inserts number lines just after the one its class saved <paramref name="linesBefore"/> lines before
+    /// <c>CGameObject::save</c>'s, at that line's indent, so that line is then
+    /// <paramref name="linesBefore"/> + the count lines before. Throws as <see cref="GetOwnNumber"/> does.</summary>
+    public void InsertOwnNumbers(int linesBefore, IReadOnlyList<int> values)
+    {
+        GetOwnNumber(linesBefore);
+        int i = GameObjectStartLine - linesBefore;
+        string indent = Indent(_lines[i]);
+        var lines = new List<string>(_lines);
+        lines.InsertRange(i + 1, values.Select(v => indent + v.ToString(CultureInfo.InvariantCulture) + " "));
+        _lines = lines.ToArray();
+        GameObjectStartLine += values.Count;
+        GameObjectFieldsLine += values.Count;
+    }
+
     private string OwnLine(int linesBefore)
     {
         if (GameObjectStartLine < 0)
@@ -348,7 +363,7 @@ internal sealed class SaveObject
 
     /// <summary>Line of the last "Resource Key..." label, which <c>CGameObject::save</c> writes after its own numbers,
     /// or -1 if this isn't a game object.</summary>
-    private int GameObjectFieldsLine { get; }
+    private int GameObjectFieldsLine { get; set; }
 
     /// <summary><c>CGameObject::_unused4</c>, where the client keeps <see cref="ItemPersistedState"/>. Null if this
     /// isn't a game object.</summary>

@@ -108,6 +108,7 @@ public class SavelessStateTests
             Assert.Empty(SavelessState.DecodeItems(missing));
             Assert.Null(SavelessState.DecodePosition(missing));
             Assert.Null(SavelessState.DecodeClass(missing));
+            Assert.Null(SavelessState.DecodeStaterooms(missing));
         }
     }
 
@@ -128,6 +129,46 @@ public class SavelessStateTests
     public void RefusesMalformedClass(string json) =>
         Assert.Throws<SavelessFormatException>(() => SavelessState.DecodeClass(JToken.Parse(json)));
 
+    /// <summary>Slot 2's glyphs: two staterooms assigned before, then the one assigned now.</summary>
+    private static readonly StoredRoomGlyph[] SlotTwoRooms = [new(256018, 2), new(452104, 2), new(380930, 1)];
+
+    [Fact]
+    public void StateroomsRoundTripInOrder()
+    {
+        JObject encoded = SavelessState.EncodeStaterooms(SlotTwoRooms);
+
+        Assert.Equal("""{"v":1,"rooms":[{"code":256018,"mode":2},{"code":452104,"mode":2},{"code":380930,"mode":1}]}""", Json(encoded));
+        Assert.Equal(SlotTwoRooms, SavelessState.DecodeStaterooms(ViaServer(encoded)));
+        Assert.Equal([new StoredRoomGlyph(uint.MaxValue, 0)], SavelessState.DecodeStaterooms(ViaServer(SavelessState.EncodeStaterooms([new(uint.MaxValue, 0)]))));
+        Assert.Empty(SavelessState.DecodeStaterooms(ViaServer(SavelessState.EncodeStaterooms([])))!);
+    }
+
+    [Fact]
+    public void RefusesToEncodeBadStaterooms()
+    {
+        Assert.Throws<ArgumentException>(() => SavelessState.EncodeStaterooms([new(1, 3)]));
+        Assert.Throws<ArgumentException>(() => SavelessState.EncodeStaterooms(Enumerable.Repeat(new StoredRoomGlyph(1, 1), SavelessState.MaxRoomGlyphs + 1).ToList()));
+    }
+
+    [Theory]
+    [InlineData("""{"v":1}""")]
+    [InlineData("""{"v":1,"rooms":{}}""")]
+    [InlineData("""{"v":1,"rooms":[1]}""")]
+    [InlineData("""{"v":1,"rooms":[{"code":1}]}""")]
+    [InlineData("""{"v":1,"rooms":[{"code":1,"mode":3}]}""")]
+    [InlineData("""{"v":1,"rooms":[{"code":-1,"mode":1}]}""")]
+    [InlineData("""{"v":1,"rooms":[{"code":4294967296,"mode":1}]}""")]
+    [InlineData("""{"v":1,"rooms":[{"code":"1","mode":1}]}""")]
+    public void RefusesMalformedStaterooms(string json) =>
+        Assert.Throws<SavelessFormatException>(() => SavelessState.DecodeStaterooms(JToken.Parse(json)));
+
+    [Fact]
+    public void RefusesTooManyStaterooms()
+    {
+        var rooms = new JArray(Enumerable.Range(0, SavelessState.MaxRoomGlyphs + 1).Select(i => new JObject { ["code"] = i, ["mode"] = 0 }));
+        Assert.Throws<SavelessFormatException>(() => SavelessState.DecodeStaterooms(new JObject { ["v"] = 1, ["rooms"] = rooms }));
+    }
+
     [Fact]
     public void SnapshotOfNothingStoredIsEmpty()
     {
@@ -144,6 +185,7 @@ public class SavelessStateTests
             [SavelessState.ItemsKey] = ViaServer(SavelessState.EncodeItems(new Dictionary<string, StoredItem> { ["Lemon"] = new(ItemPlace.Hidden, Delivered) })),
             [SavelessState.PositionKey] = ViaServer(SavelessState.EncodePosition(new StoredPosition(1, 2, 3, 1, 1, 0, 1, 1, 838001))),
             [SavelessState.ClassKey] = ViaServer(SavelessState.EncodeClass(new StoredClass(true))),
+            [SavelessState.StateroomsKey] = ViaServer(SavelessState.EncodeStaterooms(SlotTwoRooms)),
         };
 
         StoredSnapshot snapshot = StoredSnapshot.Decode(values);
@@ -153,7 +195,15 @@ public class SavelessStateTests
         Assert.Equal(new StoredItem(ItemPlace.Hidden, Delivered), snapshot.Items["Lemon"]);
         Assert.Equal(838001u, snapshot.Position?.LocationCode);
         Assert.Equal(new StoredClass(true), snapshot.Class);
+        Assert.Equal(SlotTwoRooms, snapshot.Staterooms);
     }
+
+    [Fact]
+    public void SnapshotWithOnlyStateroomsIsNotEmpty() =>
+        Assert.False(StoredSnapshot.Decode(new Dictionary<string, JToken?>
+        {
+            [SavelessState.StateroomsKey] = SavelessState.EncodeStaterooms([]),
+        }).IsEmpty);
 
     /// <summary>Any one key stored means the slot has had a game captured.</summary>
     [Fact]
@@ -172,6 +222,7 @@ public class SavelessStateTests
             case SavelessState.MetaKey: SavelessState.DecodeMeta(value); break;
             case SavelessState.ItemsKey: SavelessState.DecodeItems(value); break;
             case SavelessState.ClassKey: SavelessState.DecodeClass(value); break;
+            case SavelessState.StateroomsKey: SavelessState.DecodeStaterooms(value); break;
             default: SavelessState.DecodePosition(value); break;
         }
     }
@@ -181,6 +232,7 @@ public class SavelessStateTests
         SavelessState.MetaKey => SavelessState.EncodeMeta(new SavelessMeta(1, 1)),
         SavelessState.ItemsKey => SavelessState.EncodeItems(new Dictionary<string, StoredItem> { ["Lemon"] = new(ItemPlace.Hidden, Delivered) }),
         SavelessState.ClassKey => SavelessState.EncodeClass(new StoredClass(true)),
+        SavelessState.StateroomsKey => SavelessState.EncodeStaterooms(SlotTwoRooms),
         _ => SavelessState.EncodePosition(new StoredPosition(1, 1, 1, 1, 1, 1, 1, 1, 1)),
     };
 

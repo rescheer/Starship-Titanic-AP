@@ -49,6 +49,10 @@ internal readonly record struct StoredPosition(
 /// which no check shows.</summary>
 internal readonly record struct StoredClass(bool CheckedIn);
 
+/// <summary>One of the PET's room glyphs (<c>CPetRoomsGlyph</c>): a room's code and its mode, 0 unassigned, 1 the
+/// player's assigned stateroom, 2 one assigned before. <c>CPetRooms::save</c> writes them in the list's order.</summary>
+internal readonly record struct StoredRoomGlyph(uint RoomFlags, int Mode);
+
 /// <summary>The bookkeeping that goes with the stored state.</summary>
 /// <param name="Generation">Goes up by one with each write. A client that finds a higher number stored than its own
 /// has been overtaken by another, and stops writing.</param>
@@ -60,10 +64,11 @@ internal sealed record StoredSnapshot(
     SavelessMeta? Meta,
     IReadOnlyDictionary<string, StoredItem> Items,
     StoredPosition? Position,
-    StoredClass? Class)
+    StoredClass? Class,
+    IReadOnlyList<StoredRoomGlyph>? Staterooms = null)
 {
     /// <summary>Nothing stored yet: the slot hasn't had a game captured.</summary>
-    public bool IsEmpty => Meta is null && Items.Count == 0 && Position is null && Class is null;
+    public bool IsEmpty => Meta is null && Items.Count == 0 && Position is null && Class is null && Staterooms is null;
 
     /// <summary>Decodes the values of <see cref="SavelessState.RebuildKeys"/>; a key missing from
     /// <paramref name="values"/> reads as not stored. Throws <see cref="SavelessFormatException"/>.</summary>
@@ -74,7 +79,8 @@ internal sealed record StoredSnapshot(
             SavelessState.DecodeMeta(Get(SavelessState.MetaKey)),
             SavelessState.DecodeItems(Get(SavelessState.ItemsKey)),
             SavelessState.DecodePosition(Get(SavelessState.PositionKey)),
-            SavelessState.DecodeClass(Get(SavelessState.ClassKey)));
+            SavelessState.DecodeClass(Get(SavelessState.ClassKey)),
+            SavelessState.DecodeStaterooms(Get(SavelessState.StateroomsKey)));
     }
 }
 
@@ -105,9 +111,13 @@ internal static class SavelessState
     public const string ItemsKey = "st_saveless_items";
     public const string PositionKey = "st_saveless_position";
     public const string ClassKey = "st_saveless_class";
+    public const string StateroomsKey = "st_saveless_staterooms";
 
     /// <summary>Every key a rebuild reads.</summary>
-    public static readonly IReadOnlyList<string> RebuildKeys = [MetaKey, ItemsKey, PositionKey, ClassKey];
+    public static readonly IReadOnlyList<string> RebuildKeys = [MetaKey, ItemsKey, PositionKey, ClassKey, StateroomsKey];
+
+    /// <summary>The most room glyphs a stored value may hold. <c>CPetRooms::addRoom</c> keeps at most 32.</summary>
+    public const int MaxRoomGlyphs = 32;
 
     private const string VersionField = "v";
 
@@ -251,6 +261,44 @@ internal static class SavelessState
 
     public static StoredClass? DecodeClass(JToken? value) =>
         Open(ClassKey, value) is JObject o ? new StoredClass(ReadBool(ClassKey, o, "checked_in", "the class")) : null;
+
+    // Staterooms: {"v": 1, "rooms": [{"code": 256018, "mode": 2}, {"code": 380930, "mode": 1}]}, the PET's room
+    // glyphs in its order. The DeskBot rolls a vanilla seed's rooms, and AssignNextRoom rolls a multiworld seed's, so
+    // without this each rebuild would roll them again.
+    public static JObject EncodeStaterooms(IReadOnlyList<StoredRoomGlyph> rooms)
+    {
+        if (rooms.Count > MaxRoomGlyphs)
+            throw new ArgumentException($"{rooms.Count} room glyphs, more than {MaxRoomGlyphs}", nameof(rooms));
+        var list = new JArray();
+        foreach (StoredRoomGlyph room in rooms)
+        {
+            if (room.Mode is < 0 or > 2)
+                throw new ArgumentException($"Room {room.RoomFlags} has mode {room.Mode}", nameof(rooms));
+            list.Add(new JObject { ["code"] = room.RoomFlags, ["mode"] = room.Mode });
+        }
+        return new JObject { [VersionField] = FormatVersion, ["rooms"] = list };
+    }
+
+    public static List<StoredRoomGlyph>? DecodeStaterooms(JToken? value)
+    {
+        if (Open(StateroomsKey, value) is not JObject o)
+            return null;
+        if (o["rooms"] is not JArray list)
+            throw new SavelessFormatException(StateroomsKey, "\"rooms\" is missing or not a list");
+        if (list.Count > MaxRoomGlyphs)
+            throw new SavelessFormatException(StateroomsKey, $"{list.Count} rooms, more than {MaxRoomGlyphs}");
+        var rooms = new List<StoredRoomGlyph>(list.Count);
+        for (int i = 0; i < list.Count; i++)
+        {
+            if (list[i] is not JObject room)
+                throw new SavelessFormatException(StateroomsKey, $"room {i} is not an object");
+            string what = $"room {i}";
+            rooms.Add(new StoredRoomGlyph(
+                (uint)ReadLong(StateroomsKey, room, "code", min: 0, max: uint.MaxValue, what: what),
+                (int)ReadLong(StateroomsKey, room, "mode", min: 0, max: 2, what: what)));
+        }
+        return rooms;
+    }
 
     /// <summary>Null for a key that isn't stored. Otherwise the value as an object, once its version is known.</summary>
     private static JObject? Open(string key, JToken? value)

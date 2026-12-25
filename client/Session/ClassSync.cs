@@ -574,6 +574,11 @@ internal sealed class ClassSync
     private long? _sgtGlyphAddr;
     private int? _sgtGlyphOriginalMode;
 
+    /// <summary>The true mode of a glyph <see cref="TryApplySgtGlyphSpoof"/> has changed for now, or its read mode for
+    /// any other, so saveless capture doesn't store the spoof.</summary>
+    public int TrueGlyphMode(long glyphAddr, int readMode) =>
+        _sgtGlyphAddr == glyphAddr && _sgtGlyphOriginalMode is { } original ? original : readMode;
+
     /// <summary>Temporarily re-flags the player's RGM_PREV_ASSIGNED_ROOM SGT Class Stateroom glyph as RGM_ASSIGNED_ROOM
     /// while the player is in one of <see cref="SgtGlyphSpoofTriggerRnvs"/>, so the SGT bed/TV puzzle can be completed.
     /// The glyph is found by its encoded class + mode via GameActions.FindPrevAssignedGlyphForClass.
