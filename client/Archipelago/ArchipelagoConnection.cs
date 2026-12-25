@@ -268,6 +268,13 @@ public sealed class ArchipelagoConnection : IDisposable
             result = new LoginFailure(ex.GetBaseException().Message);
         }
 
+        if (result is LoginSuccessful refused && SavelessSeed.Refusal(refused.SlotData) is { } refusal)
+        {
+            try { await session.Socket.DisconnectAsync(); } catch { /* best-effort cleanup */ }
+            RaiseState(ApConnectionState.ConnectionFailed, refusal);
+            return;
+        }
+
         if (result is LoginSuccessful success)
         {
             _session = session;

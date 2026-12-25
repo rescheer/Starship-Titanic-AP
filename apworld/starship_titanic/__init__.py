@@ -210,6 +210,7 @@ class StarshipTitanicWorld(World):
 
     def fill_slot_data(self) -> Dict[str, Any]:
         slot_data = {
+            "saveless_format": 1,  # the client refuses seeds without it (pre-2.0, save-file based)
             "goal": self.options.goal.current_key,  # "return_home", "repair_titania" or "parrot_hunt"
             "titania_parts": sorted(item_name_groups["Titania Parts"]),
             "vanilla_passenger_class": self.is_vanilla_class(),
