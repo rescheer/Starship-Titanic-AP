@@ -19,7 +19,26 @@ internal sealed record StoredTitania(
     bool Woken,
     bool SpeechPending);
 
-/// <summary>The names the Fuse Box and Titania's head are made of, shared by capture, storage and the rebuild.</summary>
+/// <summary>The Arboretum's season, as <c>CGameState::_seasonNum</c> numbers them.</summary>
+internal enum StoredSeason
+{
+    Summer,
+    Autumn,
+    Winter,
+    Spring,
+}
+
+/// <summary>The Promenade Deck fan's speed, as <c>CFanControl::_state</c> numbers them.</summary>
+internal enum StoredFan
+{
+    Off = -1,
+    Low,
+    Medium,
+    High,
+}
+
+/// <summary>The names the Fuse Box and Titania's head are made of, shared by capture, storage and the rebuild, and the
+/// live reads of every stored puzzle.</summary>
 internal static class SavelessPuzzles
 {
     /// <summary>A socket, the knob it switches and the object showing its fuse.</summary>
@@ -134,6 +153,18 @@ internal static class SavelessPuzzles
                 ? new StoredFuseBox(sockets, knobs, mode)
                 : null;
     }
+
+    /// <summary>Reads the running game's season. Null if it can't be read.</summary>
+    public static StoredSeason? ReadSeason(MemoryReader mem, long gameManager) =>
+        GameState.ReadSeason(mem, gameManager) is { } season && Enum.IsDefined((StoredSeason)season) ? (StoredSeason)season : null;
+
+    /// <summary>Reads the running game's fan. Null if it can't be read.</summary>
+    public static StoredFan? ReadFan(MemoryReader mem, long project) =>
+        GameState.FindRoomByName(mem, project, "PromenadeDeck") is { } deck
+        && GameState.FindDescendant(mem, deck, "FanController", "CFanControl") is { } control
+        && mem.ReadInt32(control + GameOffsets.FanControlStateOffset) is { } state && Enum.IsDefined((StoredFan)state)
+            ? (StoredFan)state
+            : null;
 
     /// <summary>Reads the running game's Titania, with null as in <see cref="ReadFuseBox"/>.</summary>
     public static StoredTitania? ReadTitania(MemoryReader mem, long project)

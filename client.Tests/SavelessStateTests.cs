@@ -205,6 +205,30 @@ public class SavelessStateTests
             [SavelessState.StateroomsKey] = SavelessState.EncodeStaterooms([]),
         }).IsEmpty);
 
+    [Fact]
+    public void SnapshotDecodesTheSeasonAndFan()
+    {
+        StoredSnapshot snapshot = StoredSnapshot.Decode(new Dictionary<string, JToken?>
+        {
+            [SavelessState.SeasonKey] = ViaServer(SavelessState.EncodeSeason(StoredSeason.Spring)),
+            [SavelessState.FanKey] = ViaServer(SavelessState.EncodeFan(StoredFan.Off)),
+        });
+        Assert.Equal((StoredSeason.Spring, StoredFan.Off), (snapshot.Season, snapshot.Fan));
+        Assert.False(snapshot.IsEmpty);
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(4)]
+    public void RefusesASeasonTheGameCannotHave(int season) =>
+        Assert.Throws<SavelessFormatException>(() => SavelessState.DecodeSeason(JObject.Parse($$"""{"v": 1, "season": {{season}}}""")));
+
+    [Theory]
+    [InlineData(-2)]
+    [InlineData(3)]
+    public void RefusesAFanSpeedTheGameCannotHave(int speed) =>
+        Assert.Throws<SavelessFormatException>(() => SavelessState.DecodeFan(JObject.Parse($$"""{"v": 1, "speed": {{speed}}}""")));
+
     /// <summary>Any one key stored means the slot has had a game captured.</summary>
     [Fact]
     public void SnapshotWithOnlyTheClassIsNotEmpty() =>
@@ -225,6 +249,8 @@ public class SavelessStateTests
             case SavelessState.StateroomsKey: SavelessState.DecodeStaterooms(value); break;
             case SavelessState.FuseBoxKey: SavelessState.DecodeFuseBox(value); break;
             case SavelessState.TitaniaKey: SavelessState.DecodeTitania(value); break;
+            case SavelessState.SeasonKey: SavelessState.DecodeSeason(value); break;
+            case SavelessState.FanKey: SavelessState.DecodeFan(value); break;
             default: SavelessState.DecodePosition(value); break;
         }
     }
@@ -238,6 +264,8 @@ public class SavelessStateTests
         SavelessState.FuseBoxKey => SavelessState.EncodeFuseBox(new StoredFuseBox(SavelessPuzzles.StartingSockets,
             SavelessPuzzles.Knobs.ToDictionary(k => k, _ => new StoredKnob(true, false)), 1)),
         SavelessState.TitaniaKey => SavelessState.EncodeTitania(new StoredTitania(new Dictionary<string, string> { ["NoseSlot"] = "Nose" }, false, true)),
+        SavelessState.SeasonKey => SavelessState.EncodeSeason(StoredSeason.Winter),
+        SavelessState.FanKey => SavelessState.EncodeFan(StoredFan.High),
         _ => SavelessState.EncodePosition(new StoredPosition(1, 1, 1, 1, 1, 1, 1, 1, 1)),
     };
 

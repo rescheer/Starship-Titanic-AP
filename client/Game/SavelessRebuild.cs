@@ -7,6 +7,9 @@ namespace StarshipTitanicAp;
 /// <param name="Staterooms">The PET's room glyphs. Null or empty keeps the Skip Intro save's, which has none.</param>
 /// <param name="FuseBox">Null keeps a new game's, less any starting fuse that's stored elsewhere.</param>
 /// <param name="Titania">Null keeps a new game's, with nothing installed.</param>
+/// <param name="Season">Null keeps a new game's, Summer.</param>
+/// <param name="Fan">Null keeps a new game's, off.</param>
+/// <param name="StarlingsPureed">Whether their check is done, by this game or collected. It isn't stored.</param>
 internal sealed record RebuildInput(
     IReadOnlyDictionary<string, StoredItem> Items,
     StoredPosition? Position,
@@ -14,7 +17,10 @@ internal sealed record RebuildInput(
     int? PriorClass,
     IReadOnlyList<StoredRoomGlyph>? Staterooms = null,
     StoredFuseBox? FuseBox = null,
-    StoredTitania? Titania = null);
+    StoredTitania? Titania = null,
+    StoredSeason? Season = null,
+    StoredFan? Fan = null,
+    bool StarlingsPureed = false);
 
 /// <summary>Builds the save a connected game runs: the Skip Intro save, with the stored state applied.</summary>
 internal static class SavelessRebuild
@@ -89,12 +95,18 @@ internal static class SavelessRebuild
             SavelessPuzzleRebuild.Apply(tree, fuseBox);
         if (input.Titania is { } titania)
             SavelessPuzzleRebuild.Apply(tree, titania);
+        SavelessPuzzleRebuild.ApplyArboretum(tree, input);
+        if (input.Fan is { } fan)
+            SavelessPuzzleRebuild.Apply(tree, fan);
+        if (input.StarlingsPureed)
+            SavelessPuzzleRebuild.PureeStarlings(tree);
 
         SaveGameState state = tree.GameState with
         {
             PetActive = true,
             PassengerClass = input.PassengerClass,
             PriorClass = input.PriorClass ?? tree.GameState.PriorClass,
+            Season = (int?)input.Season ?? tree.GameState.Season,
         };
         if (input.Position is StoredPosition p)
         {

@@ -67,11 +67,13 @@ internal sealed record StoredSnapshot(
     StoredClass? Class,
     IReadOnlyList<StoredRoomGlyph>? Staterooms = null,
     StoredFuseBox? FuseBox = null,
-    StoredTitania? Titania = null)
+    StoredTitania? Titania = null,
+    StoredSeason? Season = null,
+    StoredFan? Fan = null)
 {
     /// <summary>Nothing stored yet: the slot hasn't had a game captured.</summary>
     public bool IsEmpty => Meta is null && Items.Count == 0 && Position is null && Class is null && Staterooms is null
-        && FuseBox is null && Titania is null;
+        && FuseBox is null && Titania is null && Season is null && Fan is null;
 
     /// <summary>Decodes the values of <see cref="SavelessState.RebuildKeys"/>; a key missing from
     /// <paramref name="values"/> reads as not stored. Throws <see cref="SavelessFormatException"/>.</summary>
@@ -85,7 +87,9 @@ internal sealed record StoredSnapshot(
             SavelessState.DecodeClass(Get(SavelessState.ClassKey)),
             SavelessState.DecodeStaterooms(Get(SavelessState.StateroomsKey)),
             SavelessState.DecodeFuseBox(Get(SavelessState.FuseBoxKey)),
-            SavelessState.DecodeTitania(Get(SavelessState.TitaniaKey)));
+            SavelessState.DecodeTitania(Get(SavelessState.TitaniaKey)),
+            SavelessState.DecodeSeason(Get(SavelessState.SeasonKey)),
+            SavelessState.DecodeFan(Get(SavelessState.FanKey)));
     }
 }
 
@@ -120,10 +124,12 @@ internal static class SavelessState
 
     public const string FuseBoxKey = "st_saveless_fuse_box";
     public const string TitaniaKey = "st_saveless_titania";
+    public const string SeasonKey = "st_saveless_season";
+    public const string FanKey = "st_saveless_fan";
 
     /// <summary>Every key a rebuild reads.</summary>
     public static readonly IReadOnlyList<string> RebuildKeys =
-        [MetaKey, ItemsKey, PositionKey, ClassKey, StateroomsKey, FuseBoxKey, TitaniaKey];
+        [MetaKey, ItemsKey, PositionKey, ClassKey, StateroomsKey, FuseBoxKey, TitaniaKey, SeasonKey, FanKey];
 
     /// <summary>The most room glyphs a stored value may hold. <c>CPetRooms::addRoom</c> keeps at most 32.</summary>
     public const int MaxRoomGlyphs = 32;
@@ -358,6 +364,22 @@ internal static class SavelessState
         Open(TitaniaKey, value) is JObject o
             ? new StoredTitania(DecodeHolders(TitaniaKey, o, "slots", SavelessPuzzles.SlotTakes),
                 ReadBool(TitaniaKey, o, "woken", "Titania"), ReadBool(TitaniaKey, o, "speech_pending", "Titania"))
+            : null;
+
+    // Season: {"v": 1, "season": 2}. The checks can't show it: the seasons come round again after Spring.
+    public static JObject EncodeSeason(StoredSeason season) => new() { [VersionField] = FormatVersion, ["season"] = (int)season };
+
+    public static StoredSeason? DecodeSeason(JToken? value) =>
+        Open(SeasonKey, value) is JObject o
+            ? (StoredSeason)ReadLong(SeasonKey, o, "season", min: (int)StoredSeason.Summer, max: (int)StoredSeason.Spring)
+            : null;
+
+    // Fan: {"v": 1, "speed": 2}, with -1 for off.
+    public static JObject EncodeFan(StoredFan fan) => new() { [VersionField] = FormatVersion, ["speed"] = (int)fan };
+
+    public static StoredFan? DecodeFan(JToken? value) =>
+        Open(FanKey, value) is JObject o
+            ? (StoredFan)ReadLong(FanKey, o, "speed", min: (int)StoredFan.Off, max: (int)StoredFan.High)
             : null;
 
     /// <summary>What each socket or slot holds, sorted by name so the same state always encodes the same.</summary>

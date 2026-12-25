@@ -5,7 +5,7 @@ internal sealed partial class ClientSession
     private const string TableAccessItemName = "Restaurant Table Reservation";
     private const string DefeatMaitreDLocation = "1st Class Restaurant - Defeat the Maitre'D";
     private const string CorrectMusicLocation = "Music Room - Play the Correct Music";
-    private const string PureedStarlingsLocation = "Promenade Deck - Pureed the Starlings";
+    internal const string PureedStarlingsLocation = "Promenade Deck - Pureed the Starlings";
 
     // CGameState::_seasonNum (1=Autumn, 2=Winter, 3=Spring) -> AP location name. Summer, the starting season, has none
     private static readonly string[] SeasonLocations =

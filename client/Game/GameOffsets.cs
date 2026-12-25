@@ -272,6 +272,9 @@ public static class GameOffsets
     // after CGameObject's fields and _target (a CString at 0x128). From the class's save in the disassembly.
     public const long ShipSettingButtonPressedOffset = 0x150;
 
+    // CFanControl::_state (titanic/game/fan_control.h), an int directly after CGameObject's _visible: -1 off, then 0 to 2.
+    public const long FanControlStateOffset = 0x124;
+
     // CChickenDispensor::_dispenseMode (titanic/game/chicken_dispensor.h), an int after _disabled (0x181).
     public const long ChickenDispenserModeOffset = 0x184;
 

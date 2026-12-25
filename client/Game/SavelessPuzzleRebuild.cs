@@ -1,6 +1,6 @@
 namespace StarshipTitanicAp;
 
-/// <summary>Writes the Fuse Box and Titania's head into a rebuild. Only what checks can't show is stored; the rest is
+/// <summary>Writes the Fuse Box, Titania's head, the Arboretum's season and the fan into a rebuild. Only what checks can't show is stored; the rest is
 /// worked out here the way the game's own messages would have set it, as a load during play sends none of them.</summary>
 internal static class SavelessPuzzleRebuild
 {
@@ -37,6 +37,49 @@ internal static class SavelessPuzzleRebuild
     private const int HeadPieceFlag = 20;
 
     private const int FilledCoreFrame = 21;
+
+    private const int BackgroundSeason = 10;
+    private const int BackgroundSpeechTaken = 9;
+    private const int BackgroundDefaultFrame = 8;
+    private const int BarrelStartFrame = 7;
+    private const int NoisesSeason = 18;
+    private const int GateSeason = 37;
+    private const int GateSpeechTaken = 36;
+    private const int ExitSeason = 5;
+    private const int SpeechCentreSeason = 23;
+    private const int SpeechDispenserFallen = 11;
+    private const int SpeechDispenserSeason = 7;
+    private const int LemonIsSummer = 13;
+    private const int LemonDropped = 12;
+    private const int TelevisionSeasonFrame = 16;
+    private const int UpLighterIsSpring = 17;
+    private const int PelleratorIsWinter = 1;
+
+    private const int FanControlState = 5;
+    private const int FanControlOn = 2;
+    private const int FanState = 2;
+    private const int FanNoisesState = 7;
+    private const int FanControlStarlings = 3;
+    private const int StarlingsDead = 6;
+    private const int DispenserStarlingsDead = 11;
+    private const int BirdSongStopped = 13;
+    private const int PureeMovieLastFrame = 253;
+
+    /// <summary>What each season looks like: the background's frame with the Speech Center on the tree and with it
+    /// taken (<c>CSeasonBackground</c>), the televisions' Arboretum picture, the shut gate's first frame for both cases,
+    /// as the line <c>CArboretumGate</c> saves it on, and the music player's flag and volume lines. A new game's Summer
+    /// is frame 46. The game uses 45 once the seasons have come round.</summary>
+    private static readonly Dictionary<StoredSeason, (int OnTree, int Taken, int Television, int GateLine, int GateTakenLine, int MusicOn, int MusicVolume)> SeasonLooks = new()
+    {
+        [StoredSeason.Summer] = (46, 45, 531, 29, 29, 13, 9),
+        [StoredSeason.Autumn] = (91, 278, 545, 27, 25, 12, 8),
+        [StoredSeason.Winter] = (139, 326, 503, 23, 21, 11, 7),
+        [StoredSeason.Spring] = (228, 417, 517, 31, 31, 14, 10),
+    };
+
+    // VolumeMode
+    private const int VolumeQuiet = -2;
+    private const int VolumeMute = -4;
 
     /// <summary>CTitania's flag for each part, in lines before CGameObject::save.</summary>
     private static readonly Dictionary<string, int> TitaniaFlags = new(StringComparer.Ordinal)
@@ -137,6 +180,107 @@ internal static class SavelessPuzzleRebuild
 
         foreach (string fuse in fuseBox.Sockets.Values)
             tree.Find(fuse).Visible = false;
+    }
+
+    /// <summary>Applies the season, and what has been taken from the tree. <c>ChangeSeasonMsg</c> has each of its
+    /// listeners keep its own copy of the season, so all of them are written here; the game state's number is the
+    /// caller's. Whether the Speech Center and the Lemon have left the tree comes from their pickup checks having been
+    /// sent by this game: one knocked down but never picked up goes back on the tree, where it can be knocked down again,
+    /// and one another slot collected is still there.</summary>
+    public static void ApplyArboretum(SaveTree tree, RebuildInput input)
+    {
+        bool Taken(string item) => input.Items.TryGetValue(item, out StoredItem stored) && stored.State.CheckFired;
+        bool speechTaken = Taken("SpeechCentre"), lemonTaken = Taken("Lemon");
+        if (input.Season is null && !speechTaken && !lemonTaken)
+            return;
+
+        StoredSeason season = input.Season ?? StoredSeason.Summer;
+        var look = SeasonLooks[season];
+        int number = (int)season;
+
+        SaveObject background = tree.Find("SeasonBackground", "CSeasonBackground");
+        background.SetOwnNumber(BackgroundSeason, number);
+        background.SetOwnNumber(BackgroundSpeechTaken, speechTaken ? 1 : 0);
+        background.SetOwnNumber(BackgroundDefaultFrame, speechTaken ? look.Taken : look.OnTree);
+        background.Frame = speechTaken ? look.Taken : look.OnTree;
+
+        // Seven frames a season, starting from Summer's 7.
+        SaveObject barrel = tree.Find("SeasonBarrel", "CSeasonBarrel");
+        barrel.SetOwnNumber(BarrelStartFrame, 7 * (number + 1));
+        barrel.Frame = 7 * (number + 1);
+
+        tree.Find("SeasonNoises", "CSeasonNoises").SetOwnNumber(NoisesSeason, number);
+        tree.Find("LeftPanExit", "CExitArboretum").SetOwnNumber(ExitSeason, number);
+        tree.Find("RightPanExit", "CExitArboretum").SetOwnNumber(ExitSeason, number);
+        tree.Find("SpeechCentre", "CSpeechCentre").SetOwnString(SpeechCentreSeason, season.ToString());
+        tree.Find("UpLighterWithNose", "CUpLighter").SetOwnNumber(UpLighterIsSpring, season == StoredSeason.Spring ? 1 : 0);
+
+        // The gate comes back shut. Its frame is only loaded on entering its view, which a load during play doesn't do.
+        foreach (SaveObject gate in tree.Objects.Where(o => o.ClassName == "CArboretumGate"))
+        {
+            gate.SetOwnNumber(GateSeason, number);
+            gate.SetOwnNumber(GateSpeechTaken, speechTaken ? 1 : 0);
+            gate.Frame = gate.GetOwnNumber(speechTaken ? look.GateTakenLine : look.GateLine);
+        }
+        // Taking the Speech Center hides this: it's sent CVisibleMsg(true), but CBackground::VisibleMsg toggles.
+        tree.Find("SpCtrOverlay", "CBackground").Visible = !speechTaken;
+
+        SaveObject speechDispenser = tree.Find("PickUpSpeechCentre", "CSpeechDispensor");
+        speechDispenser.SetOwnNumber(SpeechDispenserSeason, number);
+        speechDispenser.SetOwnNumber(SpeechDispenserFallen, speechTaken ? 1 : 0);
+
+        SaveObject music = tree.Find("ArboretumMusicPlayer", "CSeasonalMusicPlayer");
+        foreach (var other in SeasonLooks.Values)
+        {
+            music.SetOwnNumber(other.MusicOn, other == look ? 1 : 0);
+            music.SetOwnNumber(other.MusicVolume, other == look ? VolumeQuiet : VolumeMute);
+        }
+
+        // Statics, saved in every object of their class and read back from whichever loads last.
+        foreach (SaveObject lemon in tree.Objects.Where(o => o.ClassName == "CLemonDispensor"))
+        {
+            lemon.SetOwnNumber(LemonIsSummer, season == StoredSeason.Summer ? 1 : 0);
+            lemon.SetOwnNumber(LemonDropped, lemonTaken ? 1 : 0);
+        }
+        foreach (SaveObject television in tree.Objects.Where(o => o.ClassName == "CTelevision"))
+            television.SetOwnNumber(TelevisionSeasonFrame, look.Television);
+        foreach (SaveObject exit in tree.Objects.Where(o => o.ClassName == "CExitPellerator"))
+            exit.SetOwnNumber(PelleratorIsWinter, season == StoredSeason.Winter ? 1 : 0);
+    }
+
+    /// <summary>Applies the fan's speed. The controls, the fan and its sound each keep a copy.</summary>
+    public static void Apply(SaveTree tree, StoredFan fan)
+    {
+        SaveObject control = tree.Find("FanController", "CFanControl");
+        control.SetOwnNumber(FanControlState, (int)fan);
+        control.SetOwnNumber(FanControlOn, fan == StoredFan.Off ? 0 : 1);
+        // As CFanControl::EnterViewMsg and CFan::EnterViewMsg pick them.
+        control.Frame = fan switch { StoredFan.Low => 4, StoredFan.Medium => 0, StoredFan.High => 18, _ => 6 };
+
+        // A new game has the fan and its sound at 0, and switching the fan off leaves them at -1. Both mean stopped.
+        int state = Math.Max((int)fan, 0);
+        SaveObject blades = tree.Find("RightFan", "CFan");
+        blades.SetOwnNumber(FanState, state);
+        blades.Frame = fan switch { StoredFan.Medium => 24, StoredFan.High => 63, _ => 0 };
+        tree.Find("PromDeckFanNoises", "CFanNoises").SetOwnNumber(FanNoisesState, state);
+    }
+
+    /// <summary>Writes what pureeing the starlings leaves behind. The dispenser's flag is the one that matters: without
+    /// it there's no puree for the Barbot's drink. The check is sent as the puree movie starts and the dispenser is only
+    /// told as it ends, so a game reloaded in between comes back with all of it done.</summary>
+    public static void PureeStarlings(SaveTree tree)
+    {
+        tree.Find("BirdSauceDisp", "CSauceDispensor").SetOwnNumber(DispenserStarlingsDead, 1);
+        tree.Find("FanController", "CFanControl").SetOwnNumber(FanControlStarlings, 0);
+        tree.Find("PromDeckStarlings", "CBirdSong").SetOwnNumber(BirdSongStopped, 1);
+        tree.Find("StarlingPuret", "CStarlingPuret").Frame = PureeMovieLastFrame;
+        // The flag is a static, saved in each flock and read back from whichever loads last. They hide on entering their
+        // view, which a load during play doesn't do.
+        foreach (SaveObject flock in tree.Objects.Where(o => o.ClassName == "CStarlings"))
+        {
+            flock.SetOwnNumber(StarlingsDead, 1);
+            flock.Visible = false;
+        }
     }
 
     /// <summary>Applies a Titania that <see cref="Reconcile"/> has been over.</summary>

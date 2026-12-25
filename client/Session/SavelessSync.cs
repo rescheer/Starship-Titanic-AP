@@ -244,6 +244,10 @@ internal sealed class SavelessSync
                 MarkDirty("fuse box");
             if (SavelessPuzzles.ReadTitania(_ctx.Mem, project) is { } titania && Changed(SavelessState.TitaniaKey, SavelessState.EncodeTitania(titania)))
                 MarkDirty("Titania");
+            if (SavelessPuzzles.ReadSeason(_ctx.Mem, gameManager) is { } season && Changed(SavelessState.SeasonKey, SavelessState.EncodeSeason(season)))
+                MarkDirty("season");
+            if (SavelessPuzzles.ReadFan(_ctx.Mem, project) is { } fan && Changed(SavelessState.FanKey, SavelessState.EncodeFan(fan)))
+                MarkDirty("fan");
         }
         if (_ctx.TickCount - _lastBackstop >= BackstopTicks)
         {
@@ -311,12 +315,16 @@ internal sealed class SavelessSync
             values[SavelessState.ClassKey] = SavelessState.EncodeClass(stored);
         if (CaptureStaterooms() is { } rooms)
             values[SavelessState.StateroomsKey] = SavelessState.EncodeStaterooms(rooms);
+        if (SavelessPuzzles.ReadSeason(_ctx.Mem, gameManager) is { } season)
+            values[SavelessState.SeasonKey] = SavelessState.EncodeSeason(season);
         if (_ctx.Project is { } project)
         {
             if (SavelessPuzzles.ReadFuseBox(_ctx.Mem, project) is { } fuseBox)
                 values[SavelessState.FuseBoxKey] = SavelessState.EncodeFuseBox(fuseBox);
             if (SavelessPuzzles.ReadTitania(_ctx.Mem, project) is { } titania)
                 values[SavelessState.TitaniaKey] = SavelessState.EncodeTitania(titania);
+            if (SavelessPuzzles.ReadFan(_ctx.Mem, project) is { } fan)
+                values[SavelessState.FanKey] = SavelessState.EncodeFan(fan);
         }
         return values.Where(v => Changed(v.Key, v.Value)).ToDictionary(v => v.Key, v => v.Value, StringComparer.Ordinal);
     }
