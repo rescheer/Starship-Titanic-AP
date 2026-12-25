@@ -138,6 +138,7 @@ internal sealed class SavelessSync
         _writeValues = null;
         _dirtySince = null;
         _dirtyCause = null;
+        _holdReported = false;
         _written.Clear();
         _leaverAddr = null;
         _lastRoom = null;

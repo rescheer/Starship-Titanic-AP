@@ -19,9 +19,9 @@ internal sealed partial class ClientSession
 
         if (refusals.StartupLoadsReplaced > 0)
         {
-            AppendServerLog(_apConnection.SeedName is null
-                ? "CLIENT: Loading saved games is off while the client is attached, so the game started a new one instead"
-                : "CLIENT: Loading saved games is off while the client is attached, so the game started a new one, which the client swaps for this slot's game");
+            // Whether the new game is then swapped for the slot's depends on the seed and what's stored, which
+            // RebuildLoader logs, so this doesn't promise it.
+            AppendServerLog("CLIENT: Loading saved games is off while the client is attached, so the game started a new one instead");
             _pendingRefusalMessage = LoadRefusedMessage;
         }
         if (refusals.LoadsRefused > 0)
