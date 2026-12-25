@@ -74,8 +74,9 @@ internal sealed class SavelessSync
     private long? _beamBridgeAddr;
     private bool _generationMarked;
 
-    /// <summary>Whether this tree has been checked for a generation left by an earlier client.</summary>
-    private bool _resumeChecked;
+    /// <summary>The seed tag of the slot this tree was last checked against for a generation left by an earlier
+    /// client, so connecting to another slot checks it again. Null until checked.</summary>
+    private long? _resumeCheckedFor;
 
     public SavelessSync(SessionContext ctx, ClassSync classSync)
     {
@@ -131,7 +132,7 @@ internal sealed class SavelessSync
         _leaverAddr = null;
         _beamBridgeAddr = null;
         _generationMarked = false;
-        _resumeChecked = false;
+        _resumeCheckedFor = null;
         _lastRoom = null;
     }
 
@@ -154,7 +155,7 @@ internal sealed class SavelessSync
         _lastRoom = null;
         _beamBridgeAddr = null;
         _generationMarked = false;
-        _resumeChecked = false;
+        _resumeCheckedFor = null;
         Problem = null;
     }
 
@@ -364,15 +365,25 @@ internal sealed class SavelessSync
 
     /// <summary>For a game this client didn't load, which the guard has found to be the connected slot's: carries on
     /// capturing it from the generation an earlier client left in it. Without one, the game isn't captured, and the
-    /// player is told so once.</summary>
+    /// player is told so once. A game whose seed tag isn't the slot's is left alone, as the generation in it counts
+    /// another slot's writes: the guard normally blocks it first, but not with its enforcement turned off.</summary>
     private void TryResume(long gameManager)
     {
-        if (_resumeChecked || _expected is not null || _ctx.Project is not { } project
-            || _ctx.Ap.SeedName is not { } seed || _ctx.Ap.SlotName is not { } slot || !IsSafeToRead(gameManager))
+        if (_expected is not null || _ctx.Project is not { } project
+            || _ctx.Ap.SeedName is not { } seed || _ctx.Ap.SlotName is not { } slot)
             return;
-        _resumeChecked = true;
+        long seedTag = SaveSeedTag.ComputeSeedTag(seed, slot);
+        if (_resumeCheckedFor == seedTag || !IsSafeToRead(gameManager))
+            return;
+        _resumeCheckedFor = seedTag;
 
         long? beamBridge = SaveSeedTag.FindBeamBridgeAddress(_ctx.Mem, project);
+        if (beamBridge is not null && SaveSeedTag.ReadStoredSeedTag(_ctx.Mem, beamBridge.Value) != seedTag)
+        {
+            _ctx.Report.AppendLog($"Saveless: not carrying on capturing this game for slot {slot}, as it doesn't " +
+                "carry the slot's seed tag");
+            return;
+        }
         if (beamBridge is null || SaveSeedTag.ReadCaptureGeneration(_ctx.Mem, beamBridge.Value) is not { } generation)
         {
             Problem = "the client didn't build it";
@@ -384,10 +395,10 @@ internal sealed class SavelessSync
             return;
         }
 
-        Start(new CaptureTarget(seed, slot, SaveSeedTag.ComputeSeedTag(seed, slot), generation), project);
+        Start(new CaptureTarget(seed, slot, seedTag, generation), project);
         _beamBridgeAddr = beamBridge;
         _generationMarked = true;
-        _resumeChecked = true; // Start cleared it
+        _resumeCheckedFor = seedTag; // Start cleared it
         // A first game with Skip Intro off whose intro hasn't reached the lobby yet.
         _waitingForLobby = generation == 0 && GameState.ReadPetActive(_ctx.Mem, gameManager) != true;
         _ctx.Report.AppendLog($"Saveless: carrying on capturing this game for slot {slot} (generation {generation}, " +
