@@ -32,6 +32,20 @@ internal sealed class SavelessSync
     private const string SecondClassStateroom = "secClassState";
     private const string SecondClassLeaver = "SecClassRoomLeaver";
 
+    // Declared before RebuildOutside, which copies them: static fields initialise in order.
+    private static readonly RoomNodeView SgtLobbyView = new(11, 1, 2);
+    private static readonly RoomNodeView SecondClassLobbyView = new(34, 8, 2);
+
+    /// <summary>Rooms a rebuild mustn't put the player in, each with the lobby view it uses instead. A load during
+    /// play sends no enter-room messages, and these rooms set state as the player walks in: the SGT stateroom's doors
+    /// and way out (<c>CSGTDoors</c>, <c>CSGTNavigation</c>), and the little lifts' floors. Views picked in game.</summary>
+    private static readonly Dictionary<string, RoomNodeView> RebuildOutside = new(StringComparer.Ordinal)
+    {
+        ["SGTState"] = SgtLobbyView,
+        ["SGTLittleLift"] = SgtLobbyView,
+        ["SecClassLittleLift"] = SecondClassLobbyView,
+    };
+
     private readonly SessionContext _ctx;
     private readonly ClassSync _classSync;
 
@@ -474,7 +488,15 @@ internal sealed class SavelessSync
             || _ctx.Mem.ReadInt32(pet + GameOffsets.PetControlRoomsSublevel) is not { } sublevel
             || _ctx.Mem.ReadInt32(pet + GameOffsets.PetControlRoomsWellEntry) is not { } well)
             return null;
-        if (here.Room < 0 || here.Node < 0 || here.View < 0 || floor < 0 || elevator < 0 || roomOnFloor < 0
+        if (_ctx.CurrentRoomName is { } roomName && RebuildOutside.TryGetValue(roomName, out RoomNodeView lobby))
+        {
+            // Both little lifts let the player out only on their ground floor, so in the lobby the sublevel is 1.
+            here = lobby;
+            sublevel = 1;
+            locationCode = GameState.RoomFlagsAt(floor, elevator, roomOnFloor, sublevel);
+        }
+        // Rooms, nodes and views number from 1; anything less would load the engine's fallback, Home.
+        if (here.Room < 1 || here.Node < 1 || here.View < 1 || floor < 0 || elevator < 0 || roomOnFloor < 0
             || sublevel < 0 || well < 0)
             return null;
 

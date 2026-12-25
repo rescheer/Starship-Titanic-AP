@@ -108,7 +108,13 @@ public static class GameState
             || mem.ReadInt32(petControlAddr + GameOffsets.PetControlRoomsRoomNum) is not int room
             || mem.ReadInt32(petControlAddr + GameOffsets.PetControlRoomsSublevel) is not int sublevel)
             return null;
+        return RoomFlagsAt(floor, elevator, room, sublevel);
+    }
 
+    /// <summary>The room flags code of a place given by the PET's rooms fields, as
+    /// <see cref="ReadCurrentRoomFlags"/> works it out for a room with no fixed code.</summary>
+    public static uint RoomFlagsAt(int floor, int elevator, int room, int sublevel)
+    {
         // CRoomFlags::whatPassengerClass
         int classNum = floor is >= 2 and <= 19 ? 1 : floor is >= 20 and <= 27 ? 2 : 3;
         return classNum switch
