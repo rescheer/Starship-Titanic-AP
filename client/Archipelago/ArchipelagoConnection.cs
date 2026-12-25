@@ -334,9 +334,11 @@ public sealed class ArchipelagoConnection : IDisposable
         return ReferenceEquals(_session, session) ? values : null;
     }
 
-    /// <summary>Replaces slot-scoped data storage keys. False if not connected to <paramref name="seedName"/> and
-    /// <paramref name="slotName"/>, or the socket refused the send. The server doesn't confirm, so true means sent.</summary>
-    public bool WriteSlotStorage(string seedName, string slotName, IReadOnlyDictionary<string, JToken> values)
+    /// <summary>Replaces slot-scoped data storage keys, one Set each, sent in the order given, so a caller can put the
+    /// key that commits the others last. A send that fails part way leaves the earlier keys sent and the later ones
+    /// not. False if not connected to <paramref name="seedName"/> and <paramref name="slotName"/>, or the socket
+    /// refused a send. The server doesn't confirm, so true means sent.</summary>
+    public bool WriteSlotStorage(string seedName, string slotName, IReadOnlyList<KeyValuePair<string, JToken>> values)
     {
         if (_session is not { } session || SeedName != seedName || SlotName != slotName)
             return false;

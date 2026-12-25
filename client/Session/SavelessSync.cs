@@ -328,10 +328,14 @@ internal sealed class SavelessSync
         }
 
         long next = _generation + 1;
-        var send = new Dictionary<string, JToken>(StringComparer.Ordinal);
+        // The meta key goes last: it's what says the other keys are this generation's. Should the send break part
+        // way, the stored generation stays this client's, and the retry writes them again. Sent first, a broken send
+        // would raise the stored generation without this client's, which reads as another game having saved and
+        // stops capture.
+        var send = new List<KeyValuePair<string, JToken>>(values.Count + 1);
         foreach ((string key, JObject value) in values)
-            send[key] = value;
-        send[SavelessState.MetaKey] = SavelessState.EncodeMeta(new SavelessMeta(next, target.SeedTag));
+            send.Add(new(key, value));
+        send.Add(new(SavelessState.MetaKey, SavelessState.EncodeMeta(new SavelessMeta(next, target.SeedTag))));
         if (!_ctx.Ap.WriteSlotStorage(target.Seed, target.Slot, send))
         {
             _ctx.Report.AppendLog("Saveless: the write couldn't be sent - will try again");
