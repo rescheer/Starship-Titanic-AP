@@ -32,7 +32,7 @@ internal sealed class ClientCommands
             ["return"] = new("/return <item>", "move a received item back into your inventory", ReturnItem),
             ["getmail"] = new("/getmail", "move all AP items waiting in the mail into your inventory", _ => GetMail()),
             ["loc"] = new("/loc", "show your current room/node/view", _ => PrintLocation()),
-            ["reload"] = new("/reload", "replace the running game with this slot's, rebuilt from the AP server", _ => Reload()),
+            ["reload"] = new("/reload", "load this slot's save data from the AP server", _ => Reload()),
             ["clues"] = new("/clues", "show the Parrot Hunt clues revealed so far", _ => PrintClues()),
         };
     }

@@ -17,7 +17,7 @@ public sealed partial class DebugForm
         AutoSize = true,
         Checked = true,
     };
-    private readonly Button _btnReload = new() { Text = "Reload Slot's Game (/reload)", Width = 240 };
+    private readonly Button _btnReload = new() { Text = "Reload Slot's Save Data", Width = 240 };
     private readonly CheckBox _chkTakeUngrantedItems = new()
     {
         Text = "Take ungranted items away from player's inventory",

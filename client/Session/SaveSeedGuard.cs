@@ -18,7 +18,7 @@ internal sealed class SaveSeedGuard
     // a save load, before SaveLoadHook.Poll reports Loading, and sees a half-rebuilt tree.
     private const int TagMismatchLimit = 5;
     private const int RecheckIntervalTicks = 40; // every 40 * 50ms = 2s, once verified
-    private const string ReloadHint = "Type /reload to replace it with the slot's game.";
+    private const string ReloadHint = "Type /reload to load this slot's save data.";
 
     private readonly SessionContext _ctx;
     private int _beamBridgeMisses;
@@ -61,7 +61,7 @@ internal sealed class SaveSeedGuard
             _beamBridgeMisses++;
             if (_beamBridgeMisses > BeamBridgeMissLimit)
             {
-                Block("Save/seed guard: couldn't find the BeamBridge item to check which slot this game belongs to, so AP sync is paused.");
+                Block("Save/seed guard: couldn't find the BeamBridge item to check which slot the save data belongs to, so AP sync is paused.");
             }
             return;
         }
@@ -72,7 +72,7 @@ internal sealed class SaveSeedGuard
 
         if (stored is null)
         {
-            Block("Save/seed guard: couldn't read which slot this game belongs to, so AP sync is paused.");
+            Block("Save/seed guard: couldn't read which slot the save data belongs to, so AP sync is paused.");
             return;
         }
 
@@ -88,7 +88,7 @@ internal sealed class SaveSeedGuard
             // Only a game the client built or kept for a slot carries a tag (RebuildLoader tags the one new game it
             // keeps), so an untagged game was started without it.
             _tagMismatches = 0;
-            Block("Save/seed guard: this game wasn't built by the client for any slot (started without the client?), so AP sync is paused.");
+            Block("Save/seed guard: the save data wasn't built by the client, so AP sync is paused.");
             return;
         }
 
@@ -97,7 +97,7 @@ internal sealed class SaveSeedGuard
         if (_tagMismatches < TagMismatchLimit)
             return;
 
-        Block("Save/seed guard: this game belongs to another AP seed or slot, so AP sync is paused.");
+        Block("Save/seed guard: the save data belongs to another seed or slot, so AP sync is paused.");
     }
 
     /// <summary>Common landing spot for every way <see cref="Evaluate"/> can end up Blocked.</summary>
@@ -111,6 +111,6 @@ internal sealed class SaveSeedGuard
         string message = $"{reason} {ReloadHint}";
         _ctx.Report.ReportAction(false, message);
         _ctx.Report.AppendServerLog($"CLIENT: {message}", bold: true);
-        _ctx.ShowPetMessage($"AP: This game isn't this slot's, so AP sync is paused. {ReloadHint}");
+        _ctx.ShowPetMessage($"AP: This save data doesn't belong to this slot, so AP sync is paused. {ReloadHint}");
     }
 }

@@ -81,10 +81,10 @@ internal sealed partial class ClientSession
 
         bool saveLoadHookOk = SaveLoadHook.Install(_mem, out bool adopted);
         ReportAction(saveLoadHookOk, adopted
-            ? "Take over the save-load hook an earlier client left (detection, and refusing real loads and saves)"
-            : "Install save-load hook (detection, and refusing real loads and saves)");
+            ? "Take over the save-load hook an earlier client left"
+            : "Install save-load hook");
         if (!saveLoadHookOk)
-            AppendServerLog("CLIENT: Couldn't protect your saved games in this game, so the client won't sync it. If the client closed without detaching, or an older version was attached to this game, restart the game. Otherwise, check it's the supported ScummVM 2.9.1");
+            AppendServerLog("CLIENT: Couldn't protect your vanilla saves, so sync is disabled. Restart the game. If this happens again, check you're running ScummVM 2.9.1");
     }
 
     /// <summary>Installs the room assignment lock unless the seed leaves staterooms vanilla. Re-run once slot data
@@ -258,12 +258,12 @@ internal sealed partial class ClientSession
 
         if (SaveLoadHook.Hold(_mem))
         {
-            AppendLog("SaveLoadHook: left in the game, refusing saves until it loads another game");
-            _ctx.ShowPetMessage("AP: Client detached. Saving stays off for this slot's game until you load another or restart.");
+            AppendLog("SaveLoadHook: left installed, so saving stays disabled until another save is loaded");
+            _ctx.ShowPetMessage("AP: Client detached. Saving stays disabled until you load another save or restart the game.");
         }
         else
         {
-            AppendLog("SaveLoadHook: couldn't hand the hook over to the game - loads and saves stay refused until it restarts");
+            AppendLog("SaveLoadHook: couldn't leave the hook to the game, so loading and saving stay disabled until the game restarts");
         }
     }
 
@@ -284,7 +284,7 @@ internal sealed partial class ClientSession
         _pendingVanillaRoomAssignmentClass = null;
         _parrotHuntSync.Reset();
         _rebuildLoader.Reset(detaching: true);
-        _savelessSync.Stop("detached");
+        _savelessSync.Stop("the client detached");
         _itemSync.ClearTitaniaPartsInHand();
         _saveSeedGuard.Reset();
         GameState.ClearClassNameCache();

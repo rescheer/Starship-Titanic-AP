@@ -1,10 +1,10 @@
 namespace StarshipTitanicAp;
 
-/// <summary>The main window's red banner: what's wrong, then a line under it. That line is either the "Sync game to
-/// slot" link, when syncing fixes it, or plain text saying what will.</summary>
+/// <summary>The main window's red banner: what's wrong, then a line under it. That line is either the "Load this slot's
+/// save data" link, when syncing fixes it, or plain text saying what will.</summary>
 internal sealed record Banner(string Text, string Detail, bool DetailIsSyncLink)
 {
-    public const string SyncLinkText = "Sync game to slot";
+    public const string SyncLinkText = "Load this slot's save data";
 
     public static Banner WithSyncLink(string text) => new(text, SyncLinkText, DetailIsSyncLink: true);
 

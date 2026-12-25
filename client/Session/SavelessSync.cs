@@ -116,11 +116,11 @@ internal sealed class SavelessSync
         {
             _expected = null;
             Start(expected, project: null);
-            _ctx.Report.AppendLog($"Saveless: capturing this game for slot {expected.Slot} (stored generation {expected.Generation})");
+            _ctx.Report.AppendLog($"Saveless: capturing save data for slot {expected.Slot} from stored generation {expected.Generation}");
             return;
         }
         _expected = null;
-        Stop(_target is null ? null : "the game loaded something else");
+        Stop(_target is null ? null : "another save was loaded");
     }
 
     /// <summary>The client found the game's project for the first time since attaching, as on the tick after a
@@ -140,7 +140,7 @@ internal sealed class SavelessSync
     public void Stop(string? why = null)
     {
         if (_target is not null && why is not null)
-            _ctx.Report.AppendLog($"Saveless: stopped capturing ({why})");
+            _ctx.Report.AppendLog($"Saveless: stopped capturing, as {why}");
         _target = null;
         _expected = null;
         _boundProject = null;
@@ -180,7 +180,7 @@ internal sealed class SavelessSync
             _boundProject = project;
         else if (_boundProject != project)
         {
-            Stop("the game's tree changed");
+            Stop("the game's object tree changed");
             return;
         }
 
@@ -206,7 +206,7 @@ internal sealed class SavelessSync
                 || GameState.ReadPetActive(_ctx.Mem, gameManager) != true)
                 return;
             _waitingForLobby = false;
-            _ctx.Report.AppendLog("Saveless: the intro reached the Embarkation Lobby - capturing this game");
+            _ctx.Report.AppendLog("Saveless: the intro reached the Embarkation Lobby, so capture starts");
         }
 
         if (_written.Count == 0 && _dirtyCause is null)
@@ -242,8 +242,8 @@ internal sealed class SavelessSync
             {
                 _holdReported = true;
                 _ctx.Report.AppendLog(_ctx.Ap.SeedName is null
-                    ? "Saveless: not connected - holding the game's state until the client reconnects"
-                    : "Saveless: connected to another slot - holding this game's state for its own slot");
+                    ? "Saveless: not connected, so save data is held until the client reconnects"
+                    : "Saveless: connected to another slot, so save data is held for its own slot");
             }
             return;
         }
@@ -304,7 +304,7 @@ internal sealed class SavelessSync
         if (result is null || _ctx.Ap.SeedName != target.Seed || _ctx.Ap.SlotName != target.Slot)
         {
             // Lost the connection mid-read: try again later with a fresh capture.
-            _ctx.Report.AppendLog("Saveless: couldn't read the stored generation - will try again");
+            _ctx.Report.AppendLog("Saveless: couldn't read the stored generation, will try again");
             MarkDirty(cause);
             return;
         }
@@ -316,19 +316,19 @@ internal sealed class SavelessSync
         }
         catch (SavelessFormatException ex)
         {
-            Fail(ex.UnknownVersion ? ex.Message : $"the stored state can't be read ({ex.Message})");
+            Fail(ex.UnknownVersion ? SavelessFormatException.NewerClientMessage : $"the stored save data is malformed: {ex.Message}");
             return;
         }
 
         long stored = meta?.Generation ?? 0;
         if (meta is { } m && m.SeedTag != target.SeedTag)
         {
-            Fail("the stored state now belongs to another seed or slot");
+            Fail("the stored save data now belongs to another seed or slot");
             return;
         }
         if (stored != _generation)
         {
-            Fail($"another game has saved to this slot since (generation {stored}, this game's {_generation})");
+            Fail($"another client has since stored save data for this slot, generation {stored} where {_generation} was expected");
             return;
         }
 
@@ -343,7 +343,7 @@ internal sealed class SavelessSync
         send.Add(new(SavelessState.MetaKey, SavelessState.EncodeMeta(new SavelessMeta(next, target.SeedTag))));
         if (!_ctx.Ap.WriteSlotStorage(target.Seed, target.Slot, send))
         {
-            _ctx.Report.AppendLog("Saveless: the write couldn't be sent - will try again");
+            _ctx.Report.AppendLog("Saveless: the write couldn't be sent, will try again");
             MarkDirty(cause);
             return;
         }
@@ -360,7 +360,7 @@ internal sealed class SavelessSync
             _written[key] = json;
         }
         string keys = string.Join(", ", values.Keys.Select(k => k.Replace("st_saveless_", "")));
-        _ctx.Report.AppendLog($"Saveless: wrote generation {next} ({keys}; {bytes} bytes) - {cause}");
+        _ctx.Report.AppendLog($"Saveless: wrote generation {next} for {cause}: {keys}, {bytes} bytes");
     }
 
     /// <summary>For a game this client didn't load, which the guard has found to be the connected slot's: carries on
@@ -380,15 +380,14 @@ internal sealed class SavelessSync
         long? beamBridge = SaveSeedTag.FindBeamBridgeAddress(_ctx.Mem, project);
         if (beamBridge is not null && SaveSeedTag.ReadStoredSeedTag(_ctx.Mem, beamBridge.Value) != seedTag)
         {
-            _ctx.Report.AppendLog($"Saveless: not carrying on capturing this game for slot {slot}, as it doesn't " +
-                "carry the slot's seed tag");
+            _ctx.Report.AppendLog($"Saveless: not resuming capture for slot {slot}, as the save data doesn't carry the slot's seed tag");
             return;
         }
         if (beamBridge is null || SaveSeedTag.ReadCaptureGeneration(_ctx.Mem, beamBridge.Value) is not { } generation)
         {
             Problem = "the client didn't build it";
-            string message = "This game isn't saving to the slot, as the client didn't build it. " +
-                "Use /reload to load the slot's latest state.";
+            string message = "Save data isn't being stored on the server, as the client didn't build it. " +
+                "Use /reload to load this slot's save data.";
             _ctx.Report.ReportAction(false, message);
             _ctx.Report.AppendServerLog($"CLIENT: {message}", bold: true);
             _ctx.ShowPetMessage($"AP: {message}");
@@ -401,8 +400,7 @@ internal sealed class SavelessSync
         _resumeCheckedFor = seedTag; // Start cleared it
         // A first game with Skip Intro off whose intro hasn't reached the lobby yet.
         _waitingForLobby = generation == 0 && GameState.ReadPetActive(_ctx.Mem, gameManager) != true;
-        _ctx.Report.AppendLog($"Saveless: carrying on capturing this game for slot {slot} (generation {generation}, " +
-            "left by an earlier client)");
+        _ctx.Report.AppendLog($"Saveless: resuming capture for slot {slot} from generation {generation}, left by an earlier client");
     }
 
     /// <summary>Keeps the generation in the game, for a client that attaches later.</summary>
@@ -413,14 +411,14 @@ internal sealed class SavelessSync
             return;
         if (_generationMarked)
             return; // already said
-        _ctx.Report.AppendLog("Saveless: couldn't keep the generation in the game - a client that attaches later " +
-            "won't carry on capturing it");
+        _ctx.Report.AppendLog("Saveless: couldn't write the generation to the save data, so a client that attaches later " +
+            "won't resume capture");
     }
 
     private void Fail(string reason)
     {
         Problem = reason;
-        string message = $"This game stopped saving to the slot: {reason}. Use /reload to load the slot's latest state.";
+        string message = $"Save data stopped being stored on the server: {reason}. Use /reload to load the latest stored save data.";
         _ctx.Report.ReportAction(false, message);
         _ctx.Report.AppendServerLog($"CLIENT: {message}", bold: true);
         _ctx.ShowPetMessage($"AP: {message}");

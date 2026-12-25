@@ -114,15 +114,15 @@ internal sealed class RebuildLoader
         if (!_ctx.Mem.IsAttached)
             return "Not attached to the game.";
         if (_ctx.Ap.SeedName is null)
-            return "Not connected to an AP server, so there's no stored state to load.";
+            return "Not connected to an AP server.";
         if (!SaveLoadHook.IsInstalled)
-            return "Can't reload: the client couldn't hook the game's save loading.";
+            return "Can't reload, as the client couldn't hook save loading.";
         if (_loadRequested || _read is not null)
             return "Already loading.";
 
         _reloadRequested = true;
         _reloadWaitReported = false;
-        return "Reloading this slot's game...";
+        return "Loading this slot's save data...";
     }
 
     /// <summary>Moves any rebuild along. True while a new game waits to be judged or is being swapped, until the tree
@@ -138,7 +138,7 @@ internal sealed class RebuildLoader
         {
             // The game started before the stored state came back: the player picked a new game or a save, or there
             // were no saves. The checks below take it from here.
-            _ctx.Report.AppendLog("Rebuild: the game started before the stored state arrived - dropping the startup load");
+            _ctx.Report.AppendLog("Rebuild: the game started before the stored save data arrived, so the startup load was dropped");
             _read = null;
             _readFor = null;
         }
@@ -269,7 +269,7 @@ internal sealed class RebuildLoader
         if (++_loadWaitTicks < LoadTimeoutTicks)
             return;
         _ctx.Mem.WriteInt32(slot, -1);
-        GiveUpLoad("the game didn't take it from its startup screens in time");
+        GiveUpLoad("the game's startup screens didn't load it in time");
     }
 
     private void GiveUpLoad(string why)
@@ -278,7 +278,7 @@ internal sealed class RebuildLoader
         _loadWaitTicks = 0;
         _loadLostTicks = 0;
         _saveless.CancelExpectedRebuild();
-        Fail($"the game didn't load the rebuilt save ({why})");
+        Fail(why);
     }
 
     /// <summary>A new game in Home with the PET off, in interactive mode, the intro not started. <paramref name="sure"/>
@@ -298,13 +298,13 @@ internal sealed class RebuildLoader
         if (GameState.FindRoomByName(_ctx.Mem, project, HomeRoomName) is not { } home
             || GameState.FindDescendant(_ctx.Mem, home, CdRomTrayName, CdRomTrayClass) is not { } tray)
         {
-            Fail("the CD tray wasn't found");
+            Fail("couldn't check whether the intro had started");
             return true;
         }
         string? insertedCd = GameState.ReadCString(_ctx.Mem, tray + GameOffsets.CdRomTrayInsertedCdOffset);
         if (insertedCd != NoCd)
         {
-            _ctx.Report.AppendLog($"Rebuild: new game skipped, as the CD tray holds \"{insertedCd}\" and the intro may have started");
+            _ctx.Report.AppendLog($"Rebuild: leaving the new game alone, as the CD tray holds \"{insertedCd}\" so the intro may have started");
             return true;
         }
         sure = true;
@@ -329,7 +329,7 @@ internal sealed class RebuildLoader
         _readTrigger = trigger;
         _readFor = (seedName, slotName);
         _read = _ctx.Ap.ReadSlotStorageAsync(SavelessState.RebuildKeys);
-        _ctx.Report.AppendLog($"Rebuild: reading the stored state ({trigger switch { Trigger.Startup => "startup", Trigger.NewGame => "new game", _ => "/reload" }})");
+        _ctx.Report.AppendLog($"Rebuild: reading the stored save data for {trigger switch { Trigger.Startup => "startup", Trigger.NewGame => "a new game", _ => "/reload" }}");
         return trigger == Trigger.NewGame;
     }
 
@@ -339,7 +339,7 @@ internal sealed class RebuildLoader
         if (values is null || readFor is not { } slot
             || _ctx.Ap.SeedName != slot.Seed || _ctx.Ap.SlotName != slot.Slot)
         {
-            Fail("couldn't read the stored state from the AP server");
+            Fail("reading it from the AP server failed");
             return false;
         }
 
@@ -350,14 +350,14 @@ internal sealed class RebuildLoader
         }
         catch (SavelessFormatException ex)
         {
-            Fail(ex.UnknownVersion ? ex.Message : $"the stored state can't be read ({ex.Message})");
+            Fail(ex.UnknownVersion ? SavelessFormatException.NewerClientMessage : $"it's malformed: {ex.Message}");
             return false;
         }
 
         long seedTag = SaveSeedTag.ComputeSeedTag(slot.Seed, slot.Slot);
         if (stored.Meta is { } meta && meta.SeedTag != seedTag)
         {
-            Fail("the stored state belongs to another seed or slot");
+            Fail("it belongs to another seed or slot");
             return false;
         }
 
@@ -377,15 +377,15 @@ internal sealed class RebuildLoader
         if (trigger != Trigger.Reload && stored.IsEmpty && !IsSkipIntroEnabled(_ctx.Ap.SlotData))
         {
             _ctx.Report.AppendLog(trigger == Trigger.Startup
-                ? "Rebuild: this slot's first game, and Skip Intro is off - leaving the startup screens alone"
-                : "Rebuild: this slot's first game, and Skip Intro is off - playing the intro");
+                ? "Rebuild: nothing is stored yet and Skip Intro is disabled, so the startup screens are left alone"
+                : "Rebuild: nothing is stored yet and Skip Intro is disabled, so the intro plays");
             if (trigger == Trigger.NewGame)
             {
                 // The one game the client keeps rather than builds, so it's tagged here, where it's known to be this
                 // slot's: the guard tags nothing.
                 if (!TagForSlot(target.SeedTag))
                 {
-                    Fail("couldn't mark the new game as this slot's");
+                    Fail("couldn't tag the new game for this slot");
                     return false;
                 }
                 _saveless.StartAfterIntro(target);
@@ -395,7 +395,7 @@ internal sealed class RebuildLoader
 
         if (_classSync.ClassForRebuild(stored.Class?.CheckedIn ?? false) is not { } passengerClass)
         {
-            Fail("the seed's slot data isn't known yet");
+            Fail("the seed's options haven't arrived from the AP server yet");
             return false;
         }
 
@@ -453,7 +453,7 @@ internal sealed class RebuildLoader
         }
         if (gameManager is { } running ? !RequestLoad(running) : !RequestStartupLoad())
         {
-            Fail("couldn't ask the game to load the save");
+            Fail("couldn't ask the game to load it");
             return false;
         }
 
@@ -462,7 +462,7 @@ internal sealed class RebuildLoader
         _loadWaitTicks = 0;
         _loadLostTicks = 0;
         _saveless.ExpectRebuild(target);
-        string what = firstGame ? "a new game at the Embarkation Lobby" : $"this slot's game ({input.Items.Count} stored items)";
+        string what = firstGame ? "new save data at the Embarkation Lobby" : $"this slot's save data with {input.Items.Count} stored items";
         _ctx.Report.ReportAction(true, gameManager is null ? $"Rebuild: loading {what} at startup" : $"Rebuild: loading {what}");
         return true;
     }
@@ -511,7 +511,7 @@ internal sealed class RebuildLoader
     private void Fail(string reason)
     {
         LastFailure = reason;
-        string message = $"Couldn't rebuild the game: {reason}. Use /reload to try again.";
+        string message = $"Couldn't load this slot's save data: {reason}. Use /reload to try again.";
         _ctx.Report.ReportAction(false, message);
         _ctx.Report.AppendServerLog($"CLIENT: {message}", bold: true);
         _ctx.ShowPetMessage($"AP: {message}");

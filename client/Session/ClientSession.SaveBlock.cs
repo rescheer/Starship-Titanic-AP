@@ -6,8 +6,8 @@ namespace StarshipTitanicAp;
 internal sealed partial class ClientSession
 {
     // The PET shows about two lines, so these stay short.
-    private const string LoadRefusedMessage = "Loading saved games is off while the Archipelago client is attached.";
-    private const string SaveRefusedMessage = "Saving is off while the Archipelago client is attached.";
+    private const string LoadRefusedMessage = "Loading saves is disabled while the Archipelago client is attached.";
+    private const string SaveRefusedMessage = "Saving is disabled while the Archipelago client is attached.";
 
     /// <summary>A refusal's PET message, held until there's a game to show it in.</summary>
     private string? _pendingRefusalMessage;
@@ -21,14 +21,14 @@ internal sealed partial class ClientSession
         {
             // Whether the new game is then swapped for the slot's depends on the seed and what's stored, which
             // RebuildLoader logs, so this doesn't promise it.
-            AppendServerLog("CLIENT: Loading saved games is off while the client is attached, so the game started a new one instead");
+            AppendServerLog("CLIENT: Loading saves is disabled while the client is attached, so a new game was started instead");
             _pendingRefusalMessage = LoadRefusedMessage;
         }
         if (refusals.LoadsRefused > 0)
         {
             AppendServerLog(_apConnection.SeedName is null
-                ? "CLIENT: Loading saved games is off while the client is attached"
-                : "CLIENT: Loading saved games is off while the client is attached. Use /reload to load this slot's game");
+                ? "CLIENT: Loading saves is disabled while the client is attached"
+                : "CLIENT: Loading saves is disabled while the client is attached. Use /reload to load this slot's save data");
             _pendingRefusalMessage = LoadRefusedMessage;
         }
         if (refusals.SavesRefused > 0)
@@ -41,8 +41,8 @@ internal sealed partial class ClientSession
             {
                 bool connected = _apConnection.SeedName is not null;
                 AppendServerLog(connected
-                    ? "CLIENT: Saving is off while the client is attached. The client keeps this slot's game on the AP server"
-                    : "CLIENT: Saving is off while the client is attached");
+                    ? "CLIENT: Saving is disabled while the client is attached. The client stores this slot's save data on the AP server"
+                    : "CLIENT: Saving is disabled while the client is attached");
                 _pendingRefusalMessage = SaveRefusedMessage;
             }
         }

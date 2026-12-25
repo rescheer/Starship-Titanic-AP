@@ -86,6 +86,9 @@ internal sealed class SavelessFormatException(string key, string message, bool u
     public string Key { get; } = key;
 
     public bool UnknownVersion { get; } = unknownVersion;
+
+    /// <summary>What to tell the player for an <see cref="UnknownVersion"/> value.</summary>
+    public const string NewerClientMessage = "it was stored by a newer client. Update the client";
 }
 
 /// <summary>Turns the saveless state into the values kept in AP data storage, and back. There's one key per area, so a

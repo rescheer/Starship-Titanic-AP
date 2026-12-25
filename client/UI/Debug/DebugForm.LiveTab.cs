@@ -73,7 +73,7 @@ public sealed partial class DebugForm
         _lblSaveSeedGuardStatus.Text = _session.SaveSeedGuardState switch
         {
             SaveSeedGuardState.Ok => "",
-            SaveSeedGuardState.Blocked => "AP syncing PAUSED: this game isn't the connected slot's (see Log)",
+            SaveSeedGuardState.Blocked => "AP syncing PAUSED: the save data doesn't belong to the connected slot. See Log",
             _ => "AP syncing paused: waiting on AP connection to verify this save",
         };
     }

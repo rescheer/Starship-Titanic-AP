@@ -203,16 +203,16 @@ internal sealed partial class ClientSession : IDisposable, ISessionReporter
     }
 
     /// <summary>The red banner, or null to hide it. The game's saves can't be protected, which only restarting the game
-    /// fixes; or, with the "Sync game to slot" link, the last rebuild failed, the game isn't being captured, or it
+    /// fixes; or, with the "Load this slot's save data" link, the last rebuild failed, the game isn't being captured, or it
     /// belongs to another seed or slot.</summary>
     internal Banner? SyncBanner =>
         _mem.IsAttached && !SaveLoadHook.IsInstalled
-            ? Banner.WithHint("An error prevented the client from protecting your vanilla saves, so sync has been disabled",
+            ? Banner.WithHint("Couldn't protect your vanilla saves, so sync is disabled",
                 "Restart the game. Your vanilla saves are safe.")
-        : _rebuildLoader.LastFailure is not null ? Banner.WithSyncLink("Couldn't sync the game to this slot (see the log)")
-        : _savelessSync.Problem is not null ? Banner.WithSyncLink("This game isn't saving to the slot (see the log)")
+        : _rebuildLoader.LastFailure is not null ? Banner.WithSyncLink("Couldn't load this slot's save data. See the log")
+        : _savelessSync.Problem is not null ? Banner.WithSyncLink("Save data isn't being stored on the server. See the log")
         : Options.EnforceSaveSeedGuard && _saveSeedGuard.State == SaveSeedGuardState.Blocked
-            ? Banner.WithSyncLink("This game belongs to another seed or slot. AP sync is paused")
+            ? Banner.WithSyncLink("This save data belongs to another seed or slot. AP sync is paused")
         : null;
 
     /// <summary>The client's reload button and the banner's link: the same as /reload.</summary>
