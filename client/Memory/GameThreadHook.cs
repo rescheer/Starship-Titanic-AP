@@ -49,6 +49,28 @@ public static class GameThreadHook
 
     public static bool IsInstalled => _installed;
 
+    /// <summary>Whether another client is on this game: its detour is in pollEvents. Detaching always removes it, so
+    /// it's there only while that client runs, or after one was killed (its other hooks are then still in place, and
+    /// this game can't take another client until it restarts).</summary>
+    public static bool HasOtherClient(MemoryReader mem) =>
+        !_installed && mem.ReadBytes(mem.ModuleBase + GameOffsets.EventsPollEventsFunc, PollEventsExpectedBytes.Length) is { } bytes
+        && IsDetour(bytes);
+
+    /// <summary>Whether <paramref name="prologue"/> is the detour <see cref="BuildDetour"/> writes, rather than the
+    /// real prologue or something unknown (another build, which the install check reports on its own).</summary>
+    internal static bool IsDetour(ReadOnlySpan<byte> prologue)
+    {
+        if (prologue.Length != PollEventsExpectedBytes.Length || prologue[0] != 0xFF || prologue[1] != 0x25)
+            return false;
+        for (int i = 2; i < 6; i++)
+            if (prologue[i] != 0)
+                return false;
+        for (int i = 14; i < prologue.Length; i++)
+            if (prologue[i] != 0x90)
+                return false;
+        return true;
+    }
+
     public static bool Install(MemoryReader mem)
     {
         if (_installed)

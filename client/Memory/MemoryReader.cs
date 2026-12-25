@@ -4,6 +4,17 @@ using System.Text;
 
 namespace StarshipTitanicAp;
 
+public enum AttachResult
+{
+    Attached,
+    /// <summary>No process of that name is running.</summary>
+    NotRunning,
+    /// <summary>Every one that could be opened already has a client on it.</summary>
+    AllTaken,
+    /// <summary>None could be opened.</summary>
+    Failed,
+}
+
 /// <summary>Thin wrapper around the Win32 ReadProcessMemory/WriteProcessMemory APIs.</summary>
 public sealed class MemoryReader : IDisposable
 {
@@ -47,17 +58,42 @@ public sealed class MemoryReader : IDisposable
     public int ProcessId { get; private set; }
     internal IntPtr ProcessHandle => _processHandle;
 
-    /// <summary>Attempts to attach to the named process. Returns true on success.</summary>
-    public bool Attach(string processName)
+    /// <summary>Attaches to the first process of that name that <paramref name="isTaken"/> doesn't reject, checking
+    /// each once it's open. <see cref="AttachResult.AllTaken"/> when every one that could be opened was rejected.</summary>
+    public AttachResult Attach(string processName, Func<MemoryReader, bool>? isTaken = null)
     {
         Detach();
 
         Process[] candidates = Process.GetProcessesByName(processName);
         if (candidates.Length == 0)
-            return false;
+            return AttachResult.NotRunning;
 
-        Process process = candidates[0];
+        int taken = 0;
+        try
+        {
+            foreach (Process process in candidates)
+            {
+                if (!TryOpen(process))
+                    continue;
+                if (isTaken?.Invoke(this) == true)
+                {
+                    Detach();
+                    taken++;
+                    continue;
+                }
+                return AttachResult.Attached;
+            }
+            return taken > 0 ? AttachResult.AllTaken : AttachResult.Failed;
+        }
+        finally
+        {
+            foreach (Process p in candidates)
+                p.Dispose();
+        }
+    }
 
+    private bool TryOpen(Process process)
+    {
         try
         {
             _processHandle = OpenProcess(FullAccess, false, process.Id);
@@ -80,11 +116,6 @@ public sealed class MemoryReader : IDisposable
         {
             Detach();
             return false;
-        }
-        finally
-        {
-            foreach (Process p in candidates)
-                p.Dispose();
         }
     }
 

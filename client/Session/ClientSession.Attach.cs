@@ -12,8 +12,8 @@ internal sealed partial class ClientSession
 
     internal void Attach()
     {
-        bool ok = _mem.Attach(ProcessName);
-        if (ok)
+        AttachResult result = _mem.Attach(ProcessName, GameThreadHook.HasOtherClient);
+        if (result == AttachResult.Attached)
         {
             AttachStatus = $"Attached (PID {_mem.ProcessId}, base 0x{_mem.ModuleBase:X})";
             AppendServerLog($"CLIENT: Attached to Starship Titanic (PID {_mem.ProcessId})");
@@ -31,6 +31,12 @@ internal sealed partial class ClientSession
                 if (_ctx.Project is not null)
                     NotifyItemsChanged();
             }
+        }
+        else if (result == AttachResult.AllTaken)
+        {
+            AttachStatus = "Not attached: the game already has a client";
+            _readyToPlayLogged = false;
+            AppendServerLog("CLIENT: Starship Titanic already has another client attached. Close that client and click Attach. If it crashed, restart the game first.");
         }
         else
         {
