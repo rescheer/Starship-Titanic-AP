@@ -92,6 +92,10 @@ internal sealed class SavelessSync
     /// <summary>Called by <see cref="RebuildLoader"/> when it asks the game to load a rebuild.</summary>
     public void ExpectRebuild(CaptureTarget target) => _expected = target;
 
+    /// <summary>Called by <see cref="RebuildLoader"/> when it gives up on a requested load. The game that's running
+    /// carries on being captured, or not, as before.</summary>
+    public void CancelExpectedRebuild() => _expected = null;
+
     /// <summary>Called by <see cref="RebuildLoader"/> for a slot's first game with Skip Intro off: the running game is
     /// captured from the moment the intro reaches the Embarkation Lobby.</summary>
     public void StartAfterIntro(CaptureTarget target)

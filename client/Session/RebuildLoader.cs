@@ -14,6 +14,12 @@ internal sealed class RebuildLoader
     /// <summary>No list the player sees reaches it: ScummVM's lists stop at 99, and the PET has 5 slots.</summary>
     public const int SaveSlot = 100;
 
+    /// <summary>10 s of the game able to take a requested load, which it does on its next draw.</summary>
+    private const int LoadTimeoutTicks = 10 * 20;
+
+    /// <summary>Ticks in a row a request has to look lost before it's given up.</summary>
+    private const int LoadLostTicks = 3;
+
     private const int HomeRoom = 3;
     private const string HomeRoomName = "Home";
     private const string CdRomTrayName = "newTray";
@@ -32,8 +38,15 @@ internal sealed class RebuildLoader
     /// <summary>Whether the startup load has been tried since the last reset.</summary>
     private bool _startupDecided;
 
-    /// <summary>Set once the game has been asked to load the rebuild, until the tree is rebuilt.</summary>
+    /// <summary>Set once the game has been asked to load the rebuild, until the tree is rebuilt or the request is
+    /// given up (see <see cref="CheckLoadRequest"/>). <see cref="_loadAtStartup"/>: asked through
+    /// <c>g_vm->_loadSaveSlot</c> rather than the pending-load path.</summary>
     private bool _loadRequested;
+    private bool _loadAtStartup;
+
+    /// <summary>Ticks the request has waited with the game able to take it, and ticks in a row it has looked lost.</summary>
+    private int _loadWaitTicks;
+    private int _loadLostTicks;
 
     /// <summary>A /reload waiting for the game to be in a state it can load in.</summary>
     private bool _reloadRequested;
@@ -68,6 +81,8 @@ internal sealed class RebuildLoader
         _newGameDecided = false;
         _startupDecided = false;
         _loadRequested = false;
+        _loadWaitTicks = 0;
+        _loadLostTicks = 0;
         _reloadRequested = false;
         _reloadWaitReported = false;
         _read = null;
@@ -117,7 +132,7 @@ internal sealed class RebuildLoader
     public bool Update(long gameManager, RoomNodeView? rnv)
     {
         if (_loadRequested)
-            return true;
+            return CheckLoadRequest(gameManager);
 
         if (_read is not null && _readTrigger == Trigger.Startup)
         {
@@ -168,7 +183,12 @@ internal sealed class RebuildLoader
     /// have done. Waits for the connection and slot data, so a client that connects late still gets the chance.</summary>
     public void UpdateStartup()
     {
-        if (_loadRequested || !SaveLoadHook.IsInstalled)
+        if (_loadRequested)
+        {
+            CheckStartupLoadRequest();
+            return;
+        }
+        if (!SaveLoadHook.IsInstalled)
             return;
 
         if (_read is not null)
@@ -191,14 +211,74 @@ internal sealed class RebuildLoader
 
     /// <summary>Where <c>g_vm->_loadSaveSlot</c> is, while the game is at its startup screens with no load pending:
     /// the engine and its window exist, the window has no game manager yet, and the slot is still -1.</summary>
-    private long? StartupSlotAddress()
+    private long? StartupSlotAddress() =>
+        StartupScreensSlotAddress() is { } slot && _ctx.Mem.ReadInt32(slot) == -1 ? slot : null;
+
+    /// <summary>Where <c>g_vm->_loadSaveSlot</c> is, while the engine and its window exist and the window has no game
+    /// manager yet, whatever the slot holds.</summary>
+    private long? StartupScreensSlotAddress()
     {
         long? vm = _ctx.Mem.ReadInt64(_ctx.Mem.ModuleBase + GameOffsets.Step1);
         long? window = vm is null or 0 ? null : _ctx.Mem.ReadInt64(vm.Value + GameOffsets.Step2);
         if (window is null or 0 || _ctx.Mem.ReadInt64(window.Value + GameOffsets.GameManager) is not 0)
             return null;
-        long slot = vm!.Value + GameOffsets.LoadSaveSlot;
-        return _ctx.Mem.ReadInt32(slot) == -1 ? slot : null;
+        return vm!.Value + GameOffsets.LoadSaveSlot;
+    }
+
+    /// <summary>While a requested load hasn't arrived, with a game running. The tick returns before this while a load
+    /// runs, and the tree reload that ends one resets the request, so a call here means it hasn't started. Gives up,
+    /// keeping the running game, when the request is lost: the game took it out of pending-load mode without loading
+    /// slot 100 (the PET's Load overwrote the slot, and the hook refused that load), or the game started without the
+    /// startup load. Or when it has waited <see cref="LoadTimeoutTicks"/> of the game loop running, which leaves out
+    /// time in ScummVM's menu: then the request is taken back first, so the load can't land later unexpected. True
+    /// while it still waits, holding the game as <see cref="Update"/> does.</summary>
+    private bool CheckLoadRequest(long gameManager)
+    {
+        bool pending = !_loadAtStartup
+            && _ctx.Mem.ReadInt32(gameManager + GameOffsets.GameMode) == GameOffsets.GameModePendingLoad;
+        if (!pending)
+        {
+            // A tick can land between the game leaving pending-load mode, or creating its game manager, and the load
+            // starting, so this has to hold for a few ticks.
+            if (++_loadLostTicks < LoadLostTicks)
+                return true;
+            GiveUpLoad(_loadAtStartup ? "the game started without loading it" : "the game dropped the load");
+            return false;
+        }
+        _loadLostTicks = 0;
+
+        if (GameThreadHook.IsPumping(_ctx.Mem) && ++_loadWaitTicks >= LoadTimeoutTicks)
+        {
+            // Back to how RequestLoad found it, if the game still hasn't taken it.
+            if (_ctx.Mem.ReadInt32(gameManager + GameOffsets.GameMode) == GameOffsets.GameModePendingLoad)
+                _ctx.Mem.WriteInt32(gameManager + GameOffsets.GameMode, GameOffsets.GameModeInteractive);
+            GiveUpLoad("the game didn't start loading it in time");
+            return false;
+        }
+        return true;
+    }
+
+    /// <summary>While a requested startup load hasn't arrived, on the ticks with no game yet. The copyright screen and
+    /// the save dialog check the slot several times a second, so a slot still set after
+    /// <see cref="LoadTimeoutTicks"/> is put back and the request given up. A slot the game has taken is left to
+    /// arrive: <see cref="CheckLoadRequest"/> sees it if the game starts without it.</summary>
+    private void CheckStartupLoadRequest()
+    {
+        if (StartupScreensSlotAddress() is not { } slot || _ctx.Mem.ReadInt32(slot) != SaveSlot)
+            return;
+        if (++_loadWaitTicks < LoadTimeoutTicks)
+            return;
+        _ctx.Mem.WriteInt32(slot, -1);
+        GiveUpLoad("the game didn't take it from its startup screens in time");
+    }
+
+    private void GiveUpLoad(string why)
+    {
+        _loadRequested = false;
+        _loadWaitTicks = 0;
+        _loadLostTicks = 0;
+        _saveless.CancelExpectedRebuild();
+        Fail($"the game didn't load the rebuilt save ({why})");
     }
 
     /// <summary>A new game in Home with the PET off, in interactive mode, the intro not started. <paramref name="sure"/>
@@ -378,6 +458,9 @@ internal sealed class RebuildLoader
         }
 
         _loadRequested = true;
+        _loadAtStartup = gameManager is null;
+        _loadWaitTicks = 0;
+        _loadLostTicks = 0;
         _saveless.ExpectRebuild(target);
         string what = firstGame ? "a new game at the Embarkation Lobby" : $"this slot's game ({input.Items.Count} stored items)";
         _ctx.Report.ReportAction(true, gameManager is null ? $"Rebuild: loading {what} at startup" : $"Rebuild: loading {what}");
